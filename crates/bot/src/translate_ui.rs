@@ -1,6 +1,6 @@
 use poise::serenity_prelude as serenity;
 use serenity::{
-    ComponentInteractionDataKind, CreateActionRow, CreateInteractionResponse,
+    Colour, ComponentInteractionDataKind, CreateActionRow, CreateEmbed, CreateInteractionResponse,
     CreateInteractionResponseMessage, CreateSelectMenu, CreateSelectMenuKind,
     CreateSelectMenuOption, HttpError, Interaction,
 };
@@ -9,6 +9,10 @@ use serenity::{
 /// permission to view the channel or read its message history.
 const DISCORD_ERROR_MISSING_ACCESS: isize = 50001;
 const DISCORD_ERROR_MISSING_PERMISSIONS: isize = 50013;
+
+/// Kept under Discord's 4096-character embed description limit, with headroom for the
+/// truncation note appended below.
+const MAX_TRANSLATION_CHARS: usize = 4000;
 
 use crate::{Data, Error};
 
@@ -138,19 +142,28 @@ pub async fn handle_event(
         return Ok(());
     };
 
-    let content = match channel_id.message(&ctx.http, message_id).await {
+    // The translated text can be far longer than Discord's 2000-character message content
+    // limit (a long bot/webhook announcement, for example), so a successful translation goes
+    // into an embed description (4096-character limit) instead of plain content; every other
+    // outcome here is a short status line and stays plain content.
+    enum ReplyBody {
+        Text(String),
+        Translation { lang_code: String, text: String },
+    }
+
+    let body = match channel_id.message(&ctx.http, message_id).await {
         Ok(message) => match extract_text(&message) {
             Some(text) => match data.translator.translate(&text, &lang_code).await {
-                Ok(translated) => format!(
-                    "**Translation ({}):**\n{translated}",
-                    language_name(&lang_code)
-                ),
+                Ok(translated) => ReplyBody::Translation {
+                    lang_code: lang_code.clone(),
+                    text: translated,
+                },
                 Err(err) => {
                     tracing::warn!("failed to translate message {message_id}: {err:?}");
-                    "Failed to translate this message, try again.".to_string()
+                    ReplyBody::Text("Failed to translate this message, try again.".to_string())
                 }
             },
-            None => "This message has no text to translate.".to_string(),
+            None => ReplyBody::Text("This message has no text to translate.".to_string()),
         },
         Err(serenity::Error::Http(HttpError::UnsuccessfulRequest(resp)))
             if resp.error.code == DISCORD_ERROR_MISSING_ACCESS
@@ -160,25 +173,42 @@ pub async fn handle_event(
                 "missing permission to fetch message {message_id} for translation: {:?}",
                 resp.error
             );
-            "The bot doesn't have permission to read this channel's message history. \
-             Ask a server admin to grant 'View Channel' and 'Read Message History' to the bot's role."
-                .to_string()
+            ReplyBody::Text(
+                "The bot doesn't have permission to read this channel's message history. \
+                 Ask a server admin to grant 'View Channel' and 'Read Message History' to the bot's role."
+                    .to_string(),
+            )
         }
         Err(err) => {
             tracing::warn!("failed to fetch message {message_id} for translation: {err:?}");
-            "Original message not found (it may have been deleted).".to_string()
+            ReplyBody::Text("Original message not found (it may have been deleted).".to_string())
+        }
+    };
+
+    // An interaction UPDATE_MESSAGE response behaves like editing the message: set content and
+    // embeds explicitly on every branch (even to empty) so a leftover embed/text from a
+    // previous language pick on this same message never lingers behind the new one.
+    let reply = CreateInteractionResponseMessage::new()
+        .components(vec![build_language_select(channel_id, message_id)]);
+    let reply = match body {
+        ReplyBody::Text(text) => reply.content(text).embeds(vec![]),
+        ReplyBody::Translation { lang_code, text } => {
+            let description = if text.chars().count() > MAX_TRANSLATION_CHARS {
+                let mut truncated: String = text.chars().take(MAX_TRANSLATION_CHARS).collect();
+                truncated.push_str("\n\n*(truncated -- translation is too long to show in full)*");
+                truncated
+            } else {
+                text
+            };
+            reply.content("").embeds(vec![CreateEmbed::new()
+                .title(format!("Translation ({})", language_name(&lang_code)))
+                .description(description)
+                .colour(Colour::BLURPLE)])
         }
     };
 
     component
-        .create_response(
-            ctx,
-            CreateInteractionResponse::UpdateMessage(
-                CreateInteractionResponseMessage::new()
-                    .content(content)
-                    .components(vec![build_language_select(channel_id, message_id)]),
-            ),
-        )
+        .create_response(ctx, CreateInteractionResponse::UpdateMessage(reply))
         .await?;
     Ok(())
 }
