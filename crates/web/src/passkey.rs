@@ -4,13 +4,29 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use webauthn_rs::prelude::{
-    DiscoverableKey, Passkey, PublicKeyCredential, RegisterPublicKeyCredential,
-    RequestChallengeResponse,
+    DiscoverableAuthentication, DiscoverableKey, Passkey, PasskeyAuthentication,
+    PublicKeyCredential, RegisterPublicKeyCredential, RequestChallengeResponse,
 };
 
 use crate::i18n::{self, t};
 use crate::routes::{get_session, require_approved};
 use crate::{auth, discord_api, templates, AppState, Session};
+
+/// Login ceremony state: either a fully discoverable/usernameless lookup (no hint about who is
+/// logging in), or one scoped to a specific user's credentials. The scoped variant exists
+/// because some WebAuthn authenticators/extensions (observed with the Bitwarden browser
+/// extension) fail to resolve a resident credential when asked with an empty
+/// `allowCredentials` list, even though the credential is registered correctly -- passing an
+/// explicit, non-empty `allowCredentials` (this variant) works reliably across authenticators.
+/// The client remembers the last signed-in Discord user id (`localStorage`) and prefers this
+/// path whenever that hint is available, falling back to the discoverable path otherwise.
+pub enum AuthCeremonyState {
+    Discoverable(DiscoverableAuthentication),
+    Known {
+        discord_user_id: i64,
+        state: PasskeyAuthentication,
+    },
+}
 
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 {
@@ -43,7 +59,7 @@ pub async fn passkey_setup_page(State(state): State<AppState>, headers: HeaderMa
         db::queries::list_webauthn_credentials_for_user(&state.pool, session.user_id as i64)
             .await
             .unwrap_or_default();
-    Html(templates::page_passkey_setup(lang, &creds)).into_response()
+    Html(templates::page_passkey_setup(lang, session.user_id, &creds)).into_response()
 }
 
 pub async fn start_registration(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -175,11 +191,10 @@ pub async fn start_discoverable_login(State(state): State<AppState>) -> Response
     match state.webauthn.start_discoverable_authentication() {
         Ok((rcr, auth_state)) => {
             let ceremony_id = auth::generate_token();
-            state
-                .webauthn_auth_state
-                .write()
-                .await
-                .insert(ceremony_id.clone(), (auth_state, Utc::now()));
+            state.webauthn_auth_state.write().await.insert(
+                ceremony_id.clone(),
+                (AuthCeremonyState::Discoverable(auth_state), Utc::now()),
+            );
             Json(StartLoginResponse {
                 ceremony_id,
                 challenge: rcr,
@@ -188,6 +203,59 @@ pub async fn start_discoverable_login(State(state): State<AppState>) -> Response
         }
         Err(err) => {
             tracing::error!("failed to start discoverable authentication: {err:?}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct StartKnownLoginRequest {
+    discord_user_id: String,
+}
+
+/// Starts a login scoped to a remembered Discord user id (see `AuthCeremonyState` doc comment
+/// for why this path exists alongside the discoverable one). Returns 404 if that user has no
+/// registered passkeys, so the client can fall back to the discoverable flow.
+pub async fn start_known_login(
+    State(state): State<AppState>,
+    Json(body): Json<StartKnownLoginRequest>,
+) -> Response {
+    let Ok(discord_user_id) = body.discord_user_id.trim().parse::<i64>() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+
+    let creds = db::queries::list_webauthn_credentials_for_user(&state.pool, discord_user_id)
+        .await
+        .unwrap_or_default();
+    let passkeys: Vec<Passkey> = creds
+        .iter()
+        .filter_map(|c| serde_json::from_value::<Passkey>(c.passkey_data.clone()).ok())
+        .collect();
+    if passkeys.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    match state.webauthn.start_passkey_authentication(&passkeys) {
+        Ok((rcr, auth_state)) => {
+            let ceremony_id = auth::generate_token();
+            state.webauthn_auth_state.write().await.insert(
+                ceremony_id.clone(),
+                (
+                    AuthCeremonyState::Known {
+                        discord_user_id,
+                        state: auth_state,
+                    },
+                    Utc::now(),
+                ),
+            );
+            Json(StartLoginResponse {
+                ceremony_id,
+                challenge: rcr,
+            })
+            .into_response()
+        }
+        Err(err) => {
+            tracing::error!("failed to start known-user passkey authentication: {err:?}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
@@ -214,11 +282,11 @@ fn login_error(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-pub async fn finish_discoverable_login(
+pub async fn finish_login(
     State(state): State<AppState>,
     Json(body): Json<FinishLoginRequest>,
 ) -> Response {
-    let Some((auth_state, _)) = state
+    let Some((ceremony_state, _)) = state
         .webauthn_auth_state
         .write()
         .await
@@ -227,17 +295,57 @@ pub async fn finish_discoverable_login(
         return login_error(StatusCode::BAD_REQUEST, "ceremony kadaluarsa, coba lagi");
     };
 
-    let (user_uuid, _cred_id) = match state
-        .webauthn
-        .identify_discoverable_authentication(&body.credential)
-    {
-        Ok(v) => v,
-        Err(err) => {
-            tracing::warn!("failed to identify discoverable credential: {err:?}");
-            return login_error(StatusCode::UNAUTHORIZED, "passkey tidak dikenali");
+    // Both branches resolve to (discord_user_id, the finish-authentication result) -- each
+    // needs its own finishing call (discoverable needs `creds` fetched first to build the
+    // candidate key list; the known-user path already carries its own ceremony state), so
+    // everything is resolved together here rather than in two separate matches over
+    // `ceremony_state` by value.
+    let (discord_user_id, auth_result) = match ceremony_state {
+        AuthCeremonyState::Discoverable(auth_state) => {
+            let (user_uuid, _cred_id) = match state
+                .webauthn
+                .identify_discoverable_authentication(&body.credential)
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    tracing::warn!("failed to identify discoverable credential: {err:?}");
+                    return login_error(StatusCode::UNAUTHORIZED, "passkey tidak dikenali");
+                }
+            };
+            let discord_user_id = auth::discord_id_from_uuid(user_uuid) as i64;
+            let creds =
+                db::queries::list_webauthn_credentials_for_user(&state.pool, discord_user_id)
+                    .await
+                    .unwrap_or_default();
+            let discoverable_keys: Vec<DiscoverableKey> = creds
+                .iter()
+                .filter_map(|c| serde_json::from_value::<Passkey>(c.passkey_data.clone()).ok())
+                .map(|pk| DiscoverableKey::from(&pk))
+                .collect();
+            let result = state.webauthn.finish_discoverable_authentication(
+                &body.credential,
+                auth_state,
+                &discoverable_keys,
+            );
+            (discord_user_id, result)
+        }
+        AuthCeremonyState::Known {
+            discord_user_id,
+            state: ast,
+        } => {
+            let result = state
+                .webauthn
+                .finish_passkey_authentication(&body.credential, &ast);
+            (discord_user_id, result)
         }
     };
-    let discord_user_id = auth::discord_id_from_uuid(user_uuid) as i64;
+    let auth_result = match auth_result {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::warn!("failed to finish passkey authentication: {err:?}");
+            return login_error(StatusCode::UNAUTHORIZED, "verifikasi passkey gagal");
+        }
+    };
 
     let admin = match db::queries::get_dashboard_admin(&state.pool, discord_user_id).await {
         Ok(Some(a)) if a.approved => a,
@@ -247,23 +355,6 @@ pub async fn finish_discoverable_login(
     let creds = db::queries::list_webauthn_credentials_for_user(&state.pool, discord_user_id)
         .await
         .unwrap_or_default();
-    let discoverable_keys: Vec<DiscoverableKey> = creds
-        .iter()
-        .filter_map(|c| serde_json::from_value::<Passkey>(c.passkey_data.clone()).ok())
-        .map(|pk| DiscoverableKey::from(&pk))
-        .collect();
-
-    let auth_result = match state.webauthn.finish_discoverable_authentication(
-        &body.credential,
-        auth_state,
-        &discoverable_keys,
-    ) {
-        Ok(r) => r,
-        Err(err) => {
-            tracing::warn!("failed to finish discoverable authentication: {err:?}");
-            return login_error(StatusCode::UNAUTHORIZED, "verifikasi passkey gagal");
-        }
-    };
 
     // Persist the updated signature counter back onto the matching stored credential.
     for c in &creds {
@@ -334,7 +425,14 @@ pub async fn finish_discoverable_login(
         .await
         .insert(token.clone(), (managed_guilds, Utc::now()));
 
-    let mut resp = Json(serde_json::json!({"ok": true})).into_response();
+    // `discord_user_id` is returned as a string (not a JSON number) because Discord snowflake
+    // ids can exceed JavaScript's safe integer range -- the client only round-trips it back as
+    // an opaque hint for the next login's `/webauthn/login/start-known` call.
+    let mut resp = Json(serde_json::json!({
+        "ok": true,
+        "discord_user_id": discord_user_id.to_string(),
+    }))
+    .into_response();
     resp.headers_mut().insert(
         header::SET_COOKIE,
         auth::session_cookie_header(&token, state.config.cookie_secure),

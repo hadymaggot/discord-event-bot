@@ -39,9 +39,10 @@ pub fn router(state: AppState) -> Router {
             post(passkey::start_discoverable_login),
         )
         .route(
-            "/webauthn/login/finish",
-            post(passkey::finish_discoverable_login),
+            "/webauthn/login/start-known",
+            post(passkey::start_known_login),
         )
+        .route("/webauthn/login/finish", post(passkey::finish_login))
         .route("/admin/approvals", get(passkey::admin_approvals_page))
         .route("/admin/approvals/:id/approve", post(passkey::approve_admin))
         .route("/admin/approvals/:id/revoke", post(passkey::revoke_admin))

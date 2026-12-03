@@ -281,14 +281,33 @@ function bytesToB64url(buf) {
   for (var i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
   return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+async function startLogin() {
+  // Prefer a login scoped to the last signed-in user on this device/browser (an explicit,
+  // non-empty allowCredentials list): some authenticators/extensions -- observed with the
+  // Bitwarden browser extension -- fail to resolve a resident credential when asked with no
+  // allowCredentials at all, even though it's registered correctly. Fall back to the fully
+  // discoverable/usernameless flow when there's no such hint yet, or the hint is stale (the
+  // passkey was removed, or this is a different device).
+  var knownUserId = null;
+  try { knownUserId = localStorage.getItem('passkey_user_id'); } catch (e) {}
+  if (knownUserId) {
+    var knownResp = await fetch('/webauthn/login/start-known', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ discord_user_id: knownUserId })
+    });
+    if (knownResp.ok) return knownResp.json();
+  }
+  var discoverableResp = await fetch('/webauthn/login/start', { method: 'POST' });
+  if (!discoverableResp.ok) throw new Error('start-failed');
+  return discoverableResp.json();
+}
 async function loginWithPasskey(silent) {
   var statusEl = document.getElementById('passkey-status');
   var reveal = document.getElementById('discord-login-reveal');
   if (!silent) statusEl.textContent = '...';
   try {
-    var startResp = await fetch('/webauthn/login/start', { method: 'POST' });
-    if (!startResp.ok) throw new Error('start-failed');
-    var data = await startResp.json();
+    var data = await startLogin();
     var pk = data.publicKey;
     pk.challenge = b64urlToBytes(pk.challenge);
     if (pk.allowCredentials) {
@@ -296,7 +315,10 @@ async function loginWithPasskey(silent) {
         return Object.assign({}, c, { id: b64urlToBytes(c.id) });
       });
     }
-    var cred = await navigator.credentials.get({ publicKey: pk, mediation: 'optional' });
+    // The initial check on page load must stay truly silent -- 'optional' mediation still
+    // shows the browser/extension's native picker UI immediately if it has to, which is why
+    // this used to pop up a passkey dialog unprompted on every visit to the login page.
+    var cred = await navigator.credentials.get({ publicKey: pk, mediation: silent ? 'silent' : 'optional' });
     var body = {
       ceremony_id: data.ceremony_id,
       credential: {
@@ -318,6 +340,8 @@ async function loginWithPasskey(silent) {
       body: JSON.stringify(body)
     });
     if (!finishResp.ok) throw new Error('finish-failed');
+    var result = await finishResp.json();
+    try { if (result.discord_user_id) localStorage.setItem('passkey_user_id', result.discord_user_id); } catch (e) {}
     window.location = '/';
   } catch (e) {
     if (!silent) statusEl.textContent = '__ERR_LABEL__';
@@ -771,7 +795,11 @@ pub fn page_pending(lang: Lang, username: &str) -> String {
     )
 }
 
-pub fn page_passkey_setup(lang: Lang, creds: &[db::models::WebauthnCredentialRow]) -> String {
+pub fn page_passkey_setup(
+    lang: Lang,
+    user_id: u64,
+    creds: &[db::models::WebauthnCredentialRow],
+) -> String {
     let heading = t(lang, "Passkey", "Passkey");
     let desc = t(
         lang,
@@ -838,7 +866,8 @@ pub fn page_passkey_setup(lang: Lang, creds: &[db::models::WebauthnCredentialRow
 <p id="passkey-status" class="muted mono"></p>
 {list}
 </div>
-<script>{js}</script>"#
+<script>{js}</script>
+<script>try {{ localStorage.setItem('passkey_user_id', '{user_id}'); }} catch (e) {{}}</script>"#
         ),
         true,
         true,

@@ -12,10 +12,11 @@ use std::time::Duration;
 use axum::Router;
 use chrono::Utc;
 use tokio::sync::RwLock;
-use webauthn_rs::prelude::{DiscoverableAuthentication, PasskeyRegistration, Url, Webauthn};
+use webauthn_rs::prelude::{PasskeyRegistration, Url, Webauthn};
 use webauthn_rs::WebauthnBuilder;
 
 pub use auth::Session;
+pub use passkey::AuthCeremonyState;
 
 pub struct AppConfig {
     pub discord_client_id: String,
@@ -48,10 +49,10 @@ pub struct AppState {
     /// requires being already logged in, so the session token identifies who it's for).
     pub webauthn_reg_state:
         Arc<RwLock<HashMap<String, (PasskeyRegistration, chrono::DateTime<Utc>)>>>,
-    /// Discoverable (usernameless) login ceremony state, keyed by a one-time ceremony id --
-    /// this flow runs BEFORE any session exists, so there is no session token to key it by.
-    pub webauthn_auth_state:
-        Arc<RwLock<HashMap<String, (DiscoverableAuthentication, chrono::DateTime<Utc>)>>>,
+    /// Login ceremony state (discoverable/usernameless, or scoped to a remembered user), keyed
+    /// by a one-time ceremony id -- this flow runs BEFORE any session exists, so there is no
+    /// session token to key it by.
+    pub webauthn_auth_state: Arc<RwLock<HashMap<String, (AuthCeremonyState, chrono::DateTime<Utc>)>>>,
 }
 
 #[tokio::main]
@@ -104,7 +105,7 @@ async fn main() -> anyhow::Result<()> {
         RwLock<HashMap<String, (PasskeyRegistration, chrono::DateTime<Utc>)>>,
     > = Arc::new(RwLock::new(HashMap::new()));
     let webauthn_auth_state: Arc<
-        RwLock<HashMap<String, (DiscoverableAuthentication, chrono::DateTime<Utc>)>>,
+        RwLock<HashMap<String, (AuthCeremonyState, chrono::DateTime<Utc>)>>,
     > = Arc::new(RwLock::new(HashMap::new()));
 
     // Periodically drop expired sessions (and their guild_cache entry) so memory doesn't keep
