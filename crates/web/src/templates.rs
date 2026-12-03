@@ -4,6 +4,129 @@ use db::models::{Event, GuildConfig, RsvpCounts};
 use crate::auth::ManagedGuild;
 use crate::i18n::{t, Lang};
 
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn login_js() -> &'static str {
+    r#"
+function b64urlToBytes(b64url) {
+  var pad = '='.repeat((4 - b64url.length % 4) % 4);
+  var b64 = (b64url + pad).replace(/-/g, '+').replace(/_/g, '/');
+  var raw = atob(b64);
+  var arr = new Uint8Array(raw.length);
+  for (var i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+  return arr;
+}
+function bytesToB64url(buf) {
+  var bytes = new Uint8Array(buf);
+  var str = '';
+  for (var i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
+  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function loginWithPasskey(silent) {
+  var statusEl = document.getElementById('passkey-status');
+  var reveal = document.getElementById('discord-login-reveal');
+  if (!silent) statusEl.textContent = '...';
+  try {
+    var startResp = await fetch('/webauthn/login/start', { method: 'POST' });
+    if (!startResp.ok) throw new Error('start-failed');
+    var data = await startResp.json();
+    var pk = data.publicKey;
+    pk.challenge = b64urlToBytes(pk.challenge);
+    if (pk.allowCredentials) {
+      pk.allowCredentials = pk.allowCredentials.map(function (c) {
+        return Object.assign({}, c, { id: b64urlToBytes(c.id) });
+      });
+    }
+    var cred = await navigator.credentials.get({ publicKey: pk, mediation: 'optional' });
+    var body = {
+      ceremony_id: data.ceremony_id,
+      credential: {
+        id: cred.id,
+        rawId: bytesToB64url(cred.rawId),
+        type: cred.type,
+        response: {
+          authenticatorData: bytesToB64url(cred.response.authenticatorData),
+          clientDataJSON: bytesToB64url(cred.response.clientDataJSON),
+          signature: bytesToB64url(cred.response.signature),
+          userHandle: cred.response.userHandle ? bytesToB64url(cred.response.userHandle) : null
+        },
+        extensions: {}
+      }
+    };
+    var finishResp = await fetch('/webauthn/login/finish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!finishResp.ok) throw new Error('finish-failed');
+    window.location = '/';
+  } catch (e) {
+    if (!silent) statusEl.textContent = '__ERR_LABEL__';
+    reveal.style.display = 'block';
+  }
+}
+window.addEventListener('DOMContentLoaded', function () { loginWithPasskey(true); });
+"#
+}
+
+fn register_js() -> &'static str {
+    r#"
+function b64urlToBytes(b64url) {
+  var pad = '='.repeat((4 - b64url.length % 4) % 4);
+  var b64 = (b64url + pad).replace(/-/g, '+').replace(/_/g, '/');
+  var raw = atob(b64);
+  var arr = new Uint8Array(raw.length);
+  for (var i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+  return arr;
+}
+function bytesToB64url(buf) {
+  var bytes = new Uint8Array(buf);
+  var str = '';
+  for (var i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
+  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function registerPasskey() {
+  var statusEl = document.getElementById('passkey-status');
+  statusEl.textContent = '...';
+  try {
+    var startResp = await fetch('/webauthn/register/start', { method: 'POST' });
+    if (!startResp.ok) throw new Error('start-failed');
+    var data = await startResp.json();
+    var pk = data.publicKey;
+    pk.challenge = b64urlToBytes(pk.challenge);
+    pk.user.id = b64urlToBytes(pk.user.id);
+    if (pk.excludeCredentials) {
+      pk.excludeCredentials = pk.excludeCredentials.map(function (c) {
+        return Object.assign({}, c, { id: b64urlToBytes(c.id) });
+      });
+    }
+    var cred = await navigator.credentials.create({ publicKey: pk });
+    var body = {
+      id: cred.id,
+      rawId: bytesToB64url(cred.rawId),
+      type: cred.type,
+      response: {
+        attestationObject: bytesToB64url(cred.response.attestationObject),
+        clientDataJSON: bytesToB64url(cred.response.clientDataJSON)
+      },
+      extensions: {}
+    };
+    var finishResp = await fetch('/webauthn/register/finish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!finishResp.ok) throw new Error('finish-failed');
+    window.location = '/passkey/setup';
+  } catch (e) {
+    statusEl.textContent = '__ERR_LABEL__';
+  }
+}
+"#
+}
+
 pub fn esc(input: &str) -> String {
     input
         .replace('&', "&amp;")
@@ -186,10 +309,28 @@ pub fn page_login(lang: Lang) -> String {
     );
     let desc = t(
         lang,
-        "Sign in with your Discord account to manage events on the servers you administer.",
-        "Masuk dengan akun Discord untuk mengatur event di server yang kamu kelola.",
+        "Sign in with your passkey to manage events on the servers you administer.",
+        "Masuk dengan passkey untuk mengatur event di server yang kamu kelola.",
     );
-    let cta = t(lang, "Sign in with Discord", "Masuk dengan Discord");
+    let passkey_cta = t(lang, "Sign in with passkey", "Masuk dengan passkey");
+    let fallback_desc = t(
+        lang,
+        "No passkey on this device, or it didn't work? Requesting access signs you in with Discord first; the owner must approve before you can manage anything.",
+        "Tidak ada passkey di perangkat ini, atau gagal? Meminta akses akan login lewat Discord dulu; pemilik harus menyetujui sebelum kamu bisa mengelola apa pun.",
+    );
+    let discord_cta = t(
+        lang,
+        "Request access with Discord",
+        "Minta akses lewat Discord",
+    );
+    let js = login_js().replace(
+        "__ERR_LABEL__",
+        t(
+            lang,
+            "Passkey sign-in failed or was cancelled.",
+            "Login passkey gagal atau dibatalkan.",
+        ),
+    );
 
     layout(
         lang,
@@ -199,15 +340,190 @@ pub fn page_login(lang: Lang) -> String {
 <p class="brand">&gt;_ ~/discord-event-bot</p>
 <h1>{heading}</h1>
 <p>{desc}</p>
-<a href="/login"><button type="button">{cta}</button></a>
-</div>"#
+<button type="button" id="passkey-btn" onclick="loginWithPasskey(false)">{passkey_cta}</button>
+<p id="passkey-status" class="muted mono" style="margin-top:.8rem"></p>
+<div id="discord-login-reveal" style="display:none;margin-top:1rem">
+<p class="muted">{fallback_desc}</p>
+<a href="/login"><button type="button">{discord_cta}</button></a>
+</div>
+</div>
+<script>{js}</script>"#
         ),
         false,
         false,
     )
 }
 
-pub fn page_home(lang: Lang, username: &str, guilds: &[ManagedGuild]) -> String {
+pub fn page_pending(lang: Lang, username: &str) -> String {
+    let heading = t(lang, "Waiting for approval", "Menunggu persetujuan");
+    let desc = t(
+        lang,
+        "Your access request was received. The dashboard owner needs to approve your account before you can manage any server. Try signing in again later to check whether you've been approved.",
+        "Permintaan akses kamu sudah diterima. Pemilik dashboard perlu menyetujui akun kamu dulu sebelum kamu bisa mengelola server apa pun. Coba masuk lagi nanti untuk memeriksa apakah kamu sudah disetujui.",
+    );
+
+    layout(
+        lang,
+        t(lang, "Pending Approval", "Menunggu Persetujuan"),
+        &format!(
+            r#"<div class="card">
+<p class="brand">&gt;_ ~/discord-event-bot</p>
+<h1>{heading}</h1>
+<p class="muted">{signed_in_as} {username_esc}</p>
+<p>{desc}</p>
+<a href="/login" class="btn btn-sm">{try_again}</a>
+</div>"#,
+            signed_in_as = t(lang, "Signed in as", "Masuk sebagai"),
+            username_esc = esc(username),
+            try_again = t(lang, "Try again", "Coba lagi"),
+        ),
+        false,
+        false,
+    )
+}
+
+pub fn page_passkey_setup(lang: Lang, creds: &[db::models::WebauthnCredentialRow]) -> String {
+    let heading = t(lang, "Passkey", "Passkey");
+    let desc = t(
+        lang,
+        "A passkey lets you sign in on this device without going through Discord every time. Set one up below.",
+        "Passkey memungkinkan kamu masuk di perangkat ini tanpa lewat Discord setiap kali. Siapkan di bawah ini.",
+    );
+    let cta = t(lang, "Register a new passkey", "Daftarkan passkey baru");
+
+    let list = if creds.is_empty() {
+        format!(
+            r#"<p class="muted">{}</p>"#,
+            t(
+                lang,
+                "No passkeys registered yet.",
+                "Belum ada passkey terdaftar."
+            )
+        )
+    } else {
+        let delete_label = t(lang, "Remove", "Hapus");
+        let rows = creds
+            .iter()
+            .map(|c| {
+                let id_hex = hex_encode(&c.credential_id);
+                format!(
+                    r#"<tr>
+<td>{}</td>
+<td class="muted">{}</td>
+<td>
+<form method="post" action="/passkey/{id_hex}/delete" style="margin:0">
+<button class="danger" type="submit">{delete_label}</button>
+</form>
+</td>
+</tr>"#,
+                    esc(c.label.as_deref().unwrap_or("Passkey")),
+                    c.created_at.format("%Y-%m-%d %H:%M UTC"),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            r#"<table><tr><th>{}</th><th>{}</th><th></th></tr>{rows}</table>"#,
+            t(lang, "Label", "Label"),
+            t(lang, "Registered", "Didaftarkan"),
+        )
+    };
+
+    let js = register_js().replace(
+        "__ERR_LABEL__",
+        t(
+            lang,
+            "Failed to register passkey.",
+            "Gagal mendaftarkan passkey.",
+        ),
+    );
+
+    layout(
+        lang,
+        heading,
+        &format!(
+            r#"<div class="card">
+<h1>{heading}</h1>
+<p>{desc}</p>
+<button type="button" onclick="registerPasskey()">{cta}</button>
+<p id="passkey-status" class="muted mono"></p>
+{list}
+</div>
+<script>{js}</script>"#
+        ),
+        true,
+        true,
+    )
+}
+
+pub fn page_admin_approvals(lang: Lang, admins: &[db::models::DashboardAdmin]) -> String {
+    let heading = t(lang, "Admin Approvals", "Persetujuan Admin");
+    let owner_label = t(lang, "Owner", "Pemilik");
+    let approved_label = t(lang, "Approved", "Disetujui");
+    let pending_label = t(lang, "Pending", "Menunggu");
+    let approve_label = t(lang, "Approve", "Setujui");
+    let revoke_label = t(lang, "Revoke", "Cabut");
+
+    let rows = admins
+        .iter()
+        .map(|a| {
+            let status = if a.is_owner {
+                owner_label
+            } else if a.approved {
+                approved_label
+            } else {
+                pending_label
+            };
+            let action = if a.is_owner {
+                String::new()
+            } else if a.approved {
+                format!(
+                    r#"<form method="post" action="/admin/approvals/{}/revoke" style="margin:0"><button class="danger" type="submit">{revoke_label}</button></form>"#,
+                    a.discord_user_id
+                )
+            } else {
+                format!(
+                    r#"<form method="post" action="/admin/approvals/{}/approve" style="margin:0"><button type="submit">{approve_label}</button></form>"#,
+                    a.discord_user_id
+                )
+            };
+            format!(
+                r#"<tr><td>{}</td><td class="mono muted">{}</td><td>{status}</td><td>{action}</td></tr>"#,
+                esc(&a.username),
+                a.discord_user_id,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    layout(
+        lang,
+        heading,
+        &format!(
+            r#"<div class="card">
+<h1>{heading}</h1>
+<table>
+<tr><th>{}</th><th>{}</th><th>{}</th><th></th></tr>
+{rows}
+</table>
+</div>"#,
+            t(lang, "User", "Pengguna"),
+            t(lang, "Discord ID", "ID Discord"),
+            t(lang, "Status", "Status"),
+        ),
+        true,
+        true,
+    )
+}
+
+pub fn page_home(
+    lang: Lang,
+    username: &str,
+    guilds: &[ManagedGuild],
+    has_passkey: bool,
+    is_owner: bool,
+    pending_count: usize,
+) -> String {
     let rows = if guilds.is_empty() {
         format!(
             r#"<p class="muted">{}</p>"#,
@@ -268,17 +584,51 @@ pub fn page_home(lang: Lang, username: &str, guilds: &[ManagedGuild]) -> String 
         )
     };
 
+    let passkey_banner = if has_passkey {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="card"><p>{}</p><a href="/passkey/setup" class="btn btn-sm">{}</a></div>"#,
+            t(
+                lang,
+                "You don't have a passkey yet. Set one up so you can sign in without Discord next time.",
+                "Kamu belum punya passkey. Siapkan supaya bisa masuk tanpa Discord lain kali.",
+            ),
+            t(lang, "Set up passkey", "Siapkan passkey"),
+        )
+    };
+    let admin_link = if is_owner {
+        let badge = if pending_count > 0 {
+            format!(" ({pending_count})")
+        } else {
+            String::new()
+        };
+        format!(
+            r#"<a href="/admin/approvals" class="btn btn-sm">{}{badge}</a>"#,
+            t(lang, "Admin Approvals", "Persetujuan Admin")
+        )
+    } else {
+        String::new()
+    };
+
     layout(
         lang,
         t(lang, "Server List", "Daftar Server"),
         &format!(
-            r#"<div class="card">
+            r#"{passkey_banner}<div class="card">
+<div class="guild-header">
 <h1>{} {}</h1>
+<div class="guild-actions">
+<a href="/passkey/setup" class="btn btn-sm">{}</a>
+{admin_link}
+</div>
+</div>
 <h2>{}</h2>
 {rows}
 </div>"#,
             t(lang, "Hello,", "Halo,"),
             esc(username),
+            t(lang, "Passkey", "Passkey"),
             t(lang, "Servers you manage", "Server yang kamu kelola"),
         ),
         true,

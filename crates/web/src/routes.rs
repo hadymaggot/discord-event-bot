@@ -7,6 +7,7 @@ use chrono::Utc;
 use serde::Deserialize;
 
 use crate::i18n::{self, t, Lang};
+use crate::passkey;
 use crate::{auth, discord_api, templates, AppState, Session};
 
 pub fn router(state: AppState) -> Router {
@@ -23,10 +24,34 @@ pub fn router(state: AppState) -> Router {
             "/guild/:id/events/:event_id/delete",
             post(post_delete_event),
         )
+        .route("/passkey/setup", get(passkey::passkey_setup_page))
+        .route("/passkey/:id/delete", post(passkey::delete_passkey))
+        .route(
+            "/webauthn/register/start",
+            post(passkey::start_registration),
+        )
+        .route(
+            "/webauthn/register/finish",
+            post(passkey::finish_registration),
+        )
+        .route(
+            "/webauthn/login/start",
+            post(passkey::start_discoverable_login),
+        )
+        .route(
+            "/webauthn/login/finish",
+            post(passkey::finish_discoverable_login),
+        )
+        .route("/admin/approvals", get(passkey::admin_approvals_page))
+        .route("/admin/approvals/:id/approve", post(passkey::approve_admin))
+        .route("/admin/approvals/:id/revoke", post(passkey::revoke_admin))
         .with_state(state)
 }
 
-async fn get_session(state: &AppState, headers: &HeaderMap) -> Option<(String, Session)> {
+pub(crate) async fn get_session(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Option<(String, Session)> {
     let token = auth::extract_session_token(headers)?;
     let sessions = state.sessions.read().await;
     let session = sessions.get(&token)?;
@@ -34,6 +59,18 @@ async fn get_session(state: &AppState, headers: &HeaderMap) -> Option<(String, S
         return None;
     }
     Some((token, session.clone()))
+}
+
+/// Whether this session's Discord account is an approved dashboard admin. Checked on every
+/// protected request (not cached) so a revocation by the owner takes effect immediately,
+/// instead of waiting for the session to expire.
+pub(crate) async fn require_approved(state: &AppState, session: &Session) -> bool {
+    db::queries::get_dashboard_admin(&state.pool, session.user_id as i64)
+        .await
+        .ok()
+        .flatten()
+        .map(|a| a.approved)
+        .unwrap_or(false)
 }
 
 /// How long a successful "manageable guilds" lookup is trusted before re-checking Discord
@@ -116,15 +153,50 @@ async fn set_lang(Path(code): Path<String>, headers: HeaderMap) -> Response {
 
 async fn home(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let lang = i18n::resolve_lang(&headers);
-    match get_session(&state, &headers).await {
-        Some((_, session)) => Html(templates::page_home(
-            lang,
-            &session.username,
-            &session.managed_guilds,
-        ))
-        .into_response(),
-        None => Html(templates::page_login(lang)).into_response(),
+    let Some((_, session)) = get_session(&state, &headers).await else {
+        return Html(templates::page_login(lang)).into_response();
+    };
+
+    // Re-checked on every load (not just at login) so the dashboard appears the moment the
+    // owner approves, and disappears the moment they revoke -- no re-login dance needed.
+    let admin = db::queries::get_dashboard_admin(&state.pool, session.user_id as i64)
+        .await
+        .ok()
+        .flatten();
+
+    let Some(admin) = admin else {
+        return Html(templates::page_login(lang)).into_response();
+    };
+
+    if !admin.approved {
+        return Html(templates::page_pending(lang, &session.username)).into_response();
     }
+
+    let has_passkey =
+        !db::queries::list_webauthn_credentials_for_user(&state.pool, session.user_id as i64)
+            .await
+            .unwrap_or_default()
+            .is_empty();
+    let pending_count = if admin.is_owner {
+        db::queries::list_dashboard_admins(&state.pool)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|a| !a.approved && !a.is_owner)
+            .count()
+    } else {
+        0
+    };
+
+    Html(templates::page_home(
+        lang,
+        &session.username,
+        &session.managed_guilds,
+        has_passkey,
+        admin.is_owner,
+        pending_count,
+    ))
+    .into_response()
 }
 
 async fn login(State(state): State<AppState>) -> Redirect {
@@ -161,8 +233,8 @@ async fn callback(
     };
     let redirect_uri = format!("{}/callback", state.config.web_base_url);
 
-    let result: anyhow::Result<(u64, String, String, Vec<auth::ManagedGuild>)> = async {
-        let access_token = discord_api::exchange_code(
+    let result: anyhow::Result<(u64, String, String, String, Vec<auth::ManagedGuild>)> = async {
+        let tokens = discord_api::exchange_code(
             &state.http,
             &state.config.discord_client_id,
             &state.config.discord_client_secret,
@@ -171,19 +243,76 @@ async fn callback(
         )
         .await?;
         let (user_id, username) =
-            discord_api::fetch_current_user(&state.http, &access_token).await?;
+            discord_api::fetch_current_user(&state.http, &tokens.access_token).await?;
         let managed_guilds = discord_api::fetch_manageable_guilds(
             &state.http,
-            &access_token,
+            &tokens.access_token,
             &state.config.discord_bot_token,
         )
         .await?;
-        Ok((user_id, username, access_token, managed_guilds))
+        Ok((
+            user_id,
+            username,
+            tokens.access_token,
+            tokens.refresh_token,
+            managed_guilds,
+        ))
     }
     .await;
 
     match result {
-        Ok((user_id, username, access_token, managed_guilds)) => {
+        Ok((user_id, username, access_token, refresh_token, managed_guilds)) => {
+            let is_owner = user_id == state.config.owner_discord_id;
+            let already_requested = db::queries::get_dashboard_admin(&state.pool, user_id as i64)
+                .await
+                .ok()
+                .flatten()
+                .is_some();
+
+            if let Err(err) = db::queries::upsert_dashboard_admin_login(
+                &state.pool,
+                user_id as i64,
+                &username,
+                is_owner,
+                &refresh_token,
+            )
+            .await
+            {
+                tracing::error!("failed to upsert dashboard admin: {err:?}");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    t(
+                        lang,
+                        "Failed to sign in with Discord.",
+                        "Gagal login lewat Discord.",
+                    ),
+                )
+                    .into_response();
+            }
+
+            // Notify the owner by DM on a genuinely NEW access request, not on every repeat
+            // login by someone who is already pending -- avoids spamming the owner.
+            if !is_owner && !already_requested {
+                let http = state.http.clone();
+                let bot_token = state.config.discord_bot_token.clone();
+                let owner_id = state.config.owner_discord_id;
+                let web_base_url = state.config.web_base_url.clone();
+                let requester_username = username.clone();
+                tokio::spawn(async move {
+                    let content = format!(
+                        "Permintaan akses dashboard baru dari **{requester_username}** (ID: {user_id}). Tinjau di {web_base_url}/admin/approvals"
+                    );
+                    if let Err(err) =
+                        discord_api::send_dm(&http, &bot_token, owner_id, &content).await
+                    {
+                        tracing::warn!("failed to DM owner about new access request: {err:?}");
+                    }
+                });
+            }
+
+            // A session is created even while pending -- `home()` re-checks approval on every
+            // load, so reloading "/" later (no second Discord login needed) is enough to see
+            // the dashboard the moment the owner approves.
             let token = auth::generate_token();
             let session = Session {
                 user_id,
@@ -243,6 +372,9 @@ async fn guild_dashboard(
     let Some((session_token, session)) = get_session(&state, &headers).await else {
         return Redirect::to("/login").into_response();
     };
+    if !require_approved(&state, &session).await {
+        return Redirect::to("/").into_response();
+    }
     if !verify_guild_access(&state, &session_token, &session, guild_id).await {
         return (
             StatusCode::FORBIDDEN,
@@ -336,6 +468,9 @@ async fn post_config(
     let Some((session_token, session)) = get_session(&state, &headers).await else {
         return Redirect::to("/login").into_response();
     };
+    if !require_approved(&state, &session).await {
+        return Redirect::to("/").into_response();
+    }
     if !verify_guild_access(&state, &session_token, &session, guild_id).await {
         return (
             StatusCode::FORBIDDEN,
@@ -434,6 +569,9 @@ async fn post_event(
     let Some((session_token, session)) = get_session(&state, &headers).await else {
         return Redirect::to("/login").into_response();
     };
+    if !require_approved(&state, &session).await {
+        return Redirect::to("/").into_response();
+    }
     if !verify_guild_access(&state, &session_token, &session, guild_id).await {
         return (
             StatusCode::FORBIDDEN,
@@ -575,6 +713,9 @@ async fn post_delete_event(
     let Some((session_token, session)) = get_session(&state, &headers).await else {
         return Redirect::to("/login").into_response();
     };
+    if !require_approved(&state, &session).await {
+        return Redirect::to("/").into_response();
+    }
     if !verify_guild_access(&state, &session_token, &session, guild_id).await {
         return (
             StatusCode::FORBIDDEN,

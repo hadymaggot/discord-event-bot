@@ -4,13 +4,33 @@ use serde::Deserialize;
 
 const API_BASE: &str = "https://discord.com/api/v10";
 
+pub struct TokenResponse {
+    pub access_token: String,
+    pub refresh_token: String,
+}
+
+fn parse_token_response(value: serde_json::Value) -> anyhow::Result<TokenResponse> {
+    let access_token = value["access_token"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("respons token Discord tidak berisi access_token"))?
+        .to_string();
+    let refresh_token = value["refresh_token"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("respons token Discord tidak berisi refresh_token"))?
+        .to_string();
+    Ok(TokenResponse {
+        access_token,
+        refresh_token,
+    })
+}
+
 pub async fn exchange_code(
     http: &reqwest::Client,
     client_id: &str,
     client_secret: &str,
     redirect_uri: &str,
     code: &str,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<TokenResponse> {
     let params = [
         ("client_id", client_id),
         ("client_secret", client_secret),
@@ -28,10 +48,36 @@ pub async fn exchange_code(
         .json()
         .await?;
 
-    value["access_token"]
-        .as_str()
-        .map(|s| s.to_string())
-        .ok_or_else(|| anyhow::anyhow!("respons token Discord tidak berisi access_token"))
+    parse_token_response(value)
+}
+
+/// Mints a fresh access token from a stored refresh token -- needed for a passkey-only
+/// login, which never goes through the Discord OAuth authorize/callback flow and so has no
+/// access token of its own. Discord rotates the refresh token on every use, so the caller
+/// MUST persist the new one returned here (the old one stops working).
+pub async fn refresh_access_token(
+    http: &reqwest::Client,
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+) -> anyhow::Result<TokenResponse> {
+    let params = [
+        ("client_id", client_id),
+        ("client_secret", client_secret),
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+    ];
+
+    let value: serde_json::Value = http
+        .post(format!("{API_BASE}/oauth2/token"))
+        .form(&params)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    parse_token_response(value)
 }
 
 pub async fn fetch_current_user(
@@ -223,6 +269,40 @@ pub async fn post_event_announcement(
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("respons tanpa id pesan"))?;
     Ok(id_str.parse()?)
+}
+
+/// Sends a Discord DM to a user via the bot. Used for approval-flow notifications (a new
+/// access request for the owner, an approval notice for the requester) so neither side has
+/// to keep polling the dashboard to find out what happened.
+pub async fn send_dm(
+    http: &reqwest::Client,
+    bot_token: &str,
+    user_id: u64,
+    content: &str,
+) -> anyhow::Result<()> {
+    #[derive(Deserialize)]
+    struct DmChannel {
+        id: String,
+    }
+
+    let channel: DmChannel = http
+        .post(format!("{API_BASE}/users/@me/channels"))
+        .header("Authorization", format!("Bot {bot_token}"))
+        .json(&serde_json::json!({ "recipient_id": user_id.to_string() }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    http.post(format!("{API_BASE}/channels/{}/messages", channel.id))
+        .header("Authorization", format!("Bot {bot_token}"))
+        .json(&serde_json::json!({ "content": content }))
+        .send()
+        .await?
+        .error_for_status()?;
+
+    Ok(())
 }
 
 pub async fn fetch_roles(

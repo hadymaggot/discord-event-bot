@@ -74,3 +74,19 @@ pub fn clear_cookie_header(secure: bool) -> HeaderValue {
     ))
     .expect("header value valid")
 }
+
+/// Deterministic mapping between a Discord user id (u64) and the `Uuid` that
+/// `webauthn-rs` requires as a user handle, so no separate lookup table is needed: the
+/// discord id's 8 bytes go into the first half of the UUID, the rest stays zero.
+pub fn uuid_from_discord_id(discord_user_id: u64) -> uuid::Uuid {
+    let mut bytes = [0u8; 16];
+    bytes[0..8].copy_from_slice(&discord_user_id.to_be_bytes());
+    uuid::Uuid::from_bytes(bytes)
+}
+
+pub fn discord_id_from_uuid(id: uuid::Uuid) -> u64 {
+    let bytes = id.into_bytes();
+    let mut arr = [0u8; 8];
+    arr.copy_from_slice(&bytes[0..8]);
+    u64::from_be_bytes(arr)
+}
