@@ -37,6 +37,42 @@ const LANGUAGE_CHOICES: &[(&str, &str)] = &[
     ("fi", "Finnish"),
 ];
 
+/// Collects the translatable text of a message: its plain `content`, plus -- since many
+/// announcement/webhook messages carry all their text inside an embed instead -- the title,
+/// description and field name/value of every embed attached to it. Returns `None` when there's
+/// nothing to translate at all (e.g. an image-only or embed-only-with-no-text message).
+pub fn extract_text(message: &serenity::Message) -> Option<String> {
+    let mut parts = Vec::new();
+    if !message.content.trim().is_empty() {
+        parts.push(message.content.trim().to_string());
+    }
+    for embed in &message.embeds {
+        if let Some(title) = &embed.title {
+            if !title.trim().is_empty() {
+                parts.push(title.trim().to_string());
+            }
+        }
+        if let Some(description) = &embed.description {
+            if !description.trim().is_empty() {
+                parts.push(description.trim().to_string());
+            }
+        }
+        for field in &embed.fields {
+            if !field.name.trim().is_empty() {
+                parts.push(field.name.trim().to_string());
+            }
+            if !field.value.trim().is_empty() {
+                parts.push(field.value.trim().to_string());
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n\n"))
+    }
+}
+
 fn language_name(code: &str) -> &str {
     LANGUAGE_CHOICES
         .iter()
@@ -103,12 +139,8 @@ pub async fn handle_event(
     };
 
     let content = match channel_id.message(&ctx.http, message_id).await {
-        Ok(message) if !message.content.trim().is_empty() => {
-            match data
-                .translator
-                .translate(&message.content, &lang_code)
-                .await
-            {
+        Ok(message) => match extract_text(&message) {
+            Some(text) => match data.translator.translate(&text, &lang_code).await {
                 Ok(translated) => format!(
                     "**Translation ({}):**\n{translated}",
                     language_name(&lang_code)
@@ -117,9 +149,9 @@ pub async fn handle_event(
                     tracing::warn!("failed to translate message {message_id}: {err:?}");
                     "Failed to translate this message, try again.".to_string()
                 }
-            }
-        }
-        Ok(_) => "This message has no text to translate.".to_string(),
+            },
+            None => "This message has no text to translate.".to_string(),
+        },
         Err(serenity::Error::Http(HttpError::UnsuccessfulRequest(resp)))
             if resp.error.code == DISCORD_ERROR_MISSING_ACCESS
                 || resp.error.code == DISCORD_ERROR_MISSING_PERMISSIONS =>

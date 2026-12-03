@@ -7,7 +7,7 @@ use crate::{translate_ui, Context, Error};
 /// it only reads back a message they can already see in this channel and never posts publicly.
 #[poise::command(context_menu_command = "Translate", guild_only)]
 pub async fn translate(ctx: Context<'_>, message: serenity::Message) -> Result<(), Error> {
-    if message.content.trim().is_empty() {
+    if translate_ui::extract_text(&message).is_none() {
         ctx.send(
             poise::CreateReply::default()
                 .content("This message has no text to translate.")
