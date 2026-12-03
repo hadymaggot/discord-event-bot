@@ -92,8 +92,19 @@ th{{font-family:var(--mono);font-size:.7rem;letter-spacing:.06em;text-transform:
 .mono{{font-family:var(--mono)}}
 .guild-icon-fallback{{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(122,197,90,.15);color:var(--primary);font-family:var(--mono);font-size:.75rem;font-weight:700}}
 table td{{vertical-align:middle}}
+.collapsible{{display:none;margin-top:1.1rem}}
+.collapsible.open{{display:block}}
+.toggle-btn{{margin-top:0}}
+.toggle-btn[aria-expanded="true"]{{background:rgba(122,197,90,.1)}}
 .brand{{display:flex;align-items:center;gap:.5rem;font-family:var(--mono);font-size:.78rem;color:var(--secondary);opacity:.9;margin:0 0 .9rem}}
 </style>
+<script>
+function toggleFit(id, btn) {{
+  var el = document.getElementById(id);
+  var open = el.classList.toggle('open');
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}}
+</script>
 </head>
 <body>
 <header class="topbar">
@@ -317,7 +328,8 @@ pub fn page_guild(
 </div>
 
 <div class="card">
-<h2>{settings_heading}</h2>
+<button type="button" class="btn toggle-btn" aria-expanded="false" onclick="toggleFit('settings-panel', this)">&gt;_ {settings_heading}</button>
+<div id="settings-panel" class="collapsible">
 <form method="post" action="/guild/{guild_id}/config">
 <label>{announce_label}</label>
 <select name="announce_channel_id" required>
@@ -342,9 +354,11 @@ pub fn page_guild(
 <button type="submit">{save_settings}</button>
 </form>
 </div>
+</div>
 
 <div class="card">
-<h2>{new_event_heading}</h2>
+<button type="button" class="btn toggle-btn" aria-expanded="false" onclick="toggleFit('event-panel', this)">&gt;_ {new_event_heading}</button>
+<div id="event-panel" class="collapsible">
 <form method="post" action="/guild/{guild_id}/events">
 <label>{title_label}</label>
 <input type="text" name="title" required>
@@ -368,6 +382,7 @@ pub fn page_guild(
 
 <button type="submit">{create_event}</button>
 </form>
+</div>
 </div>
 
 <div class="card">
