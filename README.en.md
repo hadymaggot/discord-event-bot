@@ -5,8 +5,8 @@
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat)
 ![Rust](https://img.shields.io/badge/Rust-stable-orange?style=flat&logo=rust&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat&logo=docker&logoColor=white)
-[![CI](https://github.com/hadymaggot/discord-event-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/ci.yml)
-[![Deploy](https://github.com/hadymaggot/discord-event-bot/actions/workflows/deploy.yml/badge.svg)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/deploy.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/hadymaggot/discord-event-bot/ci.yml?branch=main&style=flat&label=CI)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/ci.yml)
+[![Deploy](https://img.shields.io/github/actions/workflow/status/hadymaggot/discord-event-bot/deploy.yml?branch=main&style=flat&label=Deploy)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/deploy.yml)
 
 A dynamic multi-server Discord event-notification bot written in Rust
 (`serenity` + `poise`), with a web dashboard (Axum) for managing events and
