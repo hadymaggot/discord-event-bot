@@ -3,15 +3,19 @@ name: CI
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch: {}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # Hanya trigger push ke main (bukan pull_request): push ke main cuma terjadi lewat merge
+    # yang sudah dibatasi ke commit milik hadymaggot sendiri (lihat worker automerge-hadymaggot),
+    # jadi aman dijalankan di runner self-hosted yang sama dengan deploy.yml. Menjalankan job
+    # yang dipicu pull_request di runner ini TIDAK aman (kode dari PR mana pun akan tereksekusi
+    # langsung di server produksi) -- karena itu trigger pull_request sengaja tidak dipakai lagi.
+    runs-on: [self-hosted, discord-event-bot]
     steps:
       - uses: actions/checkout@v4
 
