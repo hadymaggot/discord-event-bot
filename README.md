@@ -8,7 +8,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/hadymaggot/discord-event-bot/ci.yml?branch=main&style=flat&label=CI)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/ci.yml)
 [![Deploy](https://img.shields.io/github/actions/workflow/status/hadymaggot/discord-event-bot/deploy.yml?branch=main&style=flat&label=Deploy)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/deploy.yml)
 
-## <a id="bahasa-indonesia"></a>🇮🇩 Bahasa Indonesia
+## <a id="bahasa-indonesia"></a><img src="https://flagcdn.com/id.svg" width="20" alt="ID"> Bahasa Indonesia
 
 Bot Discord dinamis untuk notifikasi event multi-server, ditulis dengan Rust
 (`serenity` + `poise`), dilengkapi dashboard web (Axum) untuk mengatur event
@@ -242,7 +242,7 @@ cara setup environment dev, konvensi commit, dan alur pull request.
 
 [MIT](LICENSE) © 2026 Sapto Hadi.
 
-## <a id="english"></a>🇬🇧 English
+## <a id="english"></a><img src="https://flagcdn.com/gb.svg" width="20" alt="EN"> English
 
 A dynamic multi-server Discord event-notification bot written in Rust
 (`serenity` + `poise`), with a web dashboard (Axum) for managing events and

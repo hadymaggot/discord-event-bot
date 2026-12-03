@@ -2,7 +2,7 @@
 
 # Kode Etik Kontributor / Contributor Code of Conduct
 
-## <a id="bahasa-indonesia"></a>🇮🇩 Bahasa Indonesia
+## <a id="bahasa-indonesia"></a><img src="https://flagcdn.com/id.svg" width="20" alt="ID"> Bahasa Indonesia
 
 ### Ikrar Kami
 
@@ -58,7 +58,7 @@ Kode Etik ini diadaptasi dari [Contributor Covenant](https://www.contributor-cov
 versi 2.1, tersedia di
 <https://www.contributor-covenant.org/version/2/1/code_of_conduct/>.
 
-## <a id="english"></a>🇬🇧 English
+## <a id="english"></a><img src="https://flagcdn.com/gb.svg" width="20" alt="EN"> English
 
 ### Our Pledge
 

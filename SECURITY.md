@@ -2,7 +2,7 @@
 
 # Kebijakan Keamanan / Security Policy
 
-## <a id="bahasa-indonesia"></a>🇮🇩 Bahasa Indonesia
+## <a id="bahasa-indonesia"></a><img src="https://flagcdn.com/id.svg" width="20" alt="ID"> Bahasa Indonesia
 
 Terima kasih sudah membantu menjaga keamanan **Discord Event Bot**.
 
@@ -55,7 +55,7 @@ berwenang mengelola. Kredensial (`DISCORD_BOT_TOKEN`, `DATABASE_URL`, dsb.)
 selalu lewat `.env`, tidak pernah di-commit atau dibagikan di luar
 environment produksi Anda.
 
-## <a id="english"></a>🇬🇧 English
+## <a id="english"></a><img src="https://flagcdn.com/gb.svg" width="20" alt="EN"> English
 
 Thank you for helping keep **Discord Event Bot** secure.
 

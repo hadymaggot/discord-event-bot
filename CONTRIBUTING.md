@@ -2,7 +2,7 @@
 
 # Berkontribusi / Contributing
 
-## <a id="bahasa-indonesia"></a>🇮🇩 Bahasa Indonesia
+## <a id="bahasa-indonesia"></a><img src="https://flagcdn.com/id.svg" width="20" alt="ID"> Bahasa Indonesia
 
 Kontribusi dipersilakan — mulai dari perbaikan bug kecil sampai fitur baru.
 Perubahan yang menyentuh banyak komponen sekaligus (bot, dashboard, skema
@@ -77,7 +77,7 @@ pada setiap push ke `main`.
 4. Jelaskan di deskripsi PR: apa yang berubah dan mengapa, serta dampaknya
    ke skema database/migrasi bila ada.
 
-## <a id="english"></a>🇬🇧 English
+## <a id="english"></a><img src="https://flagcdn.com/gb.svg" width="20" alt="EN"> English
 
 Contributions are welcome — from small bug fixes to new features. Changes
 touching multiple components at once (bot, dashboard, database schema)
