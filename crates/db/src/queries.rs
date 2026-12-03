@@ -2,7 +2,10 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::models::{DueReminder, Event, EventReminder, EventTranslation, GuildConfig, RsvpCounts};
+use crate::models::{
+    DashboardAdmin, DueReminder, Event, EventReminder, EventTranslation, GuildConfig, RsvpCounts,
+    WebauthnCredentialRow,
+};
 
 // ---------- guild_configs ----------
 
@@ -279,6 +282,164 @@ pub async fn rsvp_counts(pool: &PgPool, event_id: Uuid) -> sqlx::Result<RsvpCoun
 }
 
 // ---------- event_translations ----------
+
+// ---------- dashboard_admins ----------
+
+pub async fn get_dashboard_admin(
+    pool: &PgPool,
+    discord_user_id: i64,
+) -> sqlx::Result<Option<DashboardAdmin>> {
+    sqlx::query_as::<_, DashboardAdmin>("SELECT * FROM dashboard_admins WHERE discord_user_id = $1")
+        .bind(discord_user_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// Creates the admin row on first Discord login if it doesn't exist yet, refreshing the
+/// username and refresh token either way. Never downgrades an already-approved/owner row.
+pub async fn upsert_dashboard_admin_login(
+    pool: &PgPool,
+    discord_user_id: i64,
+    username: &str,
+    is_owner: bool,
+    discord_refresh_token: &str,
+) -> sqlx::Result<DashboardAdmin> {
+    sqlx::query_as::<_, DashboardAdmin>(
+        r#"
+        INSERT INTO dashboard_admins (discord_user_id, username, is_owner, approved, discord_refresh_token, approved_at)
+        VALUES ($1, $2, $3, $3, $4, CASE WHEN $3 THEN now() ELSE NULL END)
+        ON CONFLICT (discord_user_id) DO UPDATE SET
+            username = EXCLUDED.username,
+            discord_refresh_token = EXCLUDED.discord_refresh_token
+        RETURNING *
+        "#,
+    )
+    .bind(discord_user_id)
+    .bind(username)
+    .bind(is_owner)
+    .bind(discord_refresh_token)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn set_discord_refresh_token(
+    pool: &PgPool,
+    discord_user_id: i64,
+    discord_refresh_token: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE dashboard_admins SET discord_refresh_token = $1 WHERE discord_user_id = $2",
+    )
+    .bind(discord_refresh_token)
+    .bind(discord_user_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn list_dashboard_admins(pool: &PgPool) -> sqlx::Result<Vec<DashboardAdmin>> {
+    sqlx::query_as::<_, DashboardAdmin>("SELECT * FROM dashboard_admins ORDER BY created_at ASC")
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn approve_dashboard_admin(pool: &PgPool, discord_user_id: i64) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE dashboard_admins SET approved = true, approved_at = now() WHERE discord_user_id = $1",
+    )
+    .bind(discord_user_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Revokes an admin's approval. Also enforced by the caller, but kept here as a second
+/// line of defense since this is a destructive action.
+pub async fn revoke_dashboard_admin(pool: &PgPool, discord_user_id: i64) -> sqlx::Result<()> {
+    sqlx::query("UPDATE dashboard_admins SET approved = false WHERE discord_user_id = $1 AND is_owner = false")
+        .bind(discord_user_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+// ---------- webauthn_credentials ----------
+
+pub async fn insert_webauthn_credential(
+    pool: &PgPool,
+    credential_id: &[u8],
+    discord_user_id: i64,
+    passkey_data: &serde_json::Value,
+    label: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO webauthn_credentials (credential_id, discord_user_id, passkey_data, label)
+        VALUES ($1, $2, $3, $4)
+        "#,
+    )
+    .bind(credential_id)
+    .bind(discord_user_id)
+    .bind(passkey_data)
+    .bind(label)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn get_webauthn_credential(
+    pool: &PgPool,
+    credential_id: &[u8],
+) -> sqlx::Result<Option<WebauthnCredentialRow>> {
+    sqlx::query_as::<_, WebauthnCredentialRow>(
+        "SELECT * FROM webauthn_credentials WHERE credential_id = $1",
+    )
+    .bind(credential_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn list_webauthn_credentials_for_user(
+    pool: &PgPool,
+    discord_user_id: i64,
+) -> sqlx::Result<Vec<WebauthnCredentialRow>> {
+    sqlx::query_as::<_, WebauthnCredentialRow>(
+        "SELECT * FROM webauthn_credentials WHERE discord_user_id = $1 ORDER BY created_at ASC",
+    )
+    .bind(discord_user_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn update_webauthn_credential_counter(
+    pool: &PgPool,
+    credential_id: &[u8],
+    passkey_data: &serde_json::Value,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE webauthn_credentials SET passkey_data = $1, last_used_at = now() WHERE credential_id = $2",
+    )
+    .bind(passkey_data)
+    .bind(credential_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_webauthn_credential(
+    pool: &PgPool,
+    discord_user_id: i64,
+    credential_id: &[u8],
+) -> sqlx::Result<u64> {
+    let result = sqlx::query(
+        "DELETE FROM webauthn_credentials WHERE discord_user_id = $1 AND credential_id = $2",
+    )
+    .bind(discord_user_id)
+    .bind(credential_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
 
 pub async fn get_cached_translation(
     pool: &PgPool,

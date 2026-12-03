@@ -172,3 +172,24 @@ pub struct RsvpCounts {
     pub maybe: i64,
     pub no: i64,
 }
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
+pub struct DashboardAdmin {
+    pub discord_user_id: i64,
+    pub username: String,
+    pub is_owner: bool,
+    pub approved: bool,
+    pub discord_refresh_token: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub approved_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct WebauthnCredentialRow {
+    pub credential_id: Vec<u8>,
+    pub discord_user_id: i64,
+    pub passkey_data: serde_json::Value,
+    pub label: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+}
