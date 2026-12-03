@@ -7,8 +7,8 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat&logo=docker&logoColor=white)
 [![CI](https://img.shields.io/github/actions/workflow/status/hadymaggot/discord-event-bot/ci.yml?branch=main&style=flat&label=CI)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/ci.yml)
 [![Deploy](https://img.shields.io/github/actions/workflow/status/hadymaggot/discord-event-bot/deploy.yml?branch=main&style=flat&label=Deploy)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/deploy.yml)
-[![Sponsor di GitHub](https://img.shields.io/badge/Sponsor_di-GitHub-ea4aaa?style=flat&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/hadymaggot)
-[![Dukung di Saweria](https://img.shields.io/badge/Dukung_di-Saweria-faae2b?style=flat&logo=buymeacoffee&logoColor=black)](https://saweria.co/hadymaggot)
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor_on-GitHub-ea4aaa?style=flat&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/hadymaggot)
+[![Support on Saweria](https://img.shields.io/badge/Support_on-Saweria-faae2b?style=flat&logo=buymeacoffee&logoColor=white)](https://saweria.co/hadymaggot)
 
 ## <a id="bahasa-indonesia"></a><img src="https://flagcdn.com/id.svg" width="20" alt="ID"> Bahasa Indonesia
 
