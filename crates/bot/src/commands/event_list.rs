@@ -7,7 +7,8 @@ pub async fn event_list(ctx: Context<'_>) -> Result<(), Error> {
         .guild_id()
         .ok_or("Command ini hanya bisa dipakai di dalam server")?;
 
-    let events = db::queries::list_events_for_guild(&ctx.data().pool, guild_id.get() as i64).await?;
+    let events =
+        db::queries::list_events_for_guild(&ctx.data().pool, guild_id.get() as i64).await?;
 
     if events.is_empty() {
         ctx.say("Belum ada event terjadwal di server ini. Pakai `/event-add` untuk membuat satu.")

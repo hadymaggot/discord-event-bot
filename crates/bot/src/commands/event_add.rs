@@ -31,7 +31,8 @@ pub async fn event_add(
         return Ok(());
     }
     if description.chars().count() > 2000 {
-        ctx.say("Deskripsi terlalu panjang (maksimal 2000 karakter).").await?;
+        ctx.say("Deskripsi terlalu panjang (maksimal 2000 karakter).")
+            .await?;
         return Ok(());
     }
 

@@ -53,19 +53,23 @@ async fn main() -> anyhow::Result<()> {
     let pool = db::connect_and_migrate(&database_url).await?;
 
     let config = Arc::new(AppConfig {
-        discord_client_id: std::env::var("DISCORD_CLIENT_ID").expect("DISCORD_CLIENT_ID wajib diisi"),
+        discord_client_id: std::env::var("DISCORD_CLIENT_ID")
+            .expect("DISCORD_CLIENT_ID wajib diisi"),
         discord_client_secret: std::env::var("DISCORD_CLIENT_SECRET")
             .expect("DISCORD_CLIENT_SECRET wajib diisi"),
-        discord_bot_token: std::env::var("DISCORD_BOT_TOKEN").expect("DISCORD_BOT_TOKEN wajib diisi"),
-        web_base_url: std::env::var("WEB_BASE_URL").unwrap_or_else(|_| "http://localhost:8080".to_string()),
+        discord_bot_token: std::env::var("DISCORD_BOT_TOKEN")
+            .expect("DISCORD_BOT_TOKEN wajib diisi"),
+        web_base_url: std::env::var("WEB_BASE_URL")
+            .unwrap_or_else(|_| "http://localhost:8080".to_string()),
         cookie_secure: std::env::var("COOKIE_SECURE")
             .map(|v| v.trim().eq_ignore_ascii_case("true"))
             .unwrap_or(true),
     });
 
     let sessions: Arc<RwLock<HashMap<String, Session>>> = Arc::new(RwLock::new(HashMap::new()));
-    let guild_cache: Arc<RwLock<HashMap<String, (Vec<auth::ManagedGuild>, chrono::DateTime<Utc>)>>> =
-        Arc::new(RwLock::new(HashMap::new()));
+    let guild_cache: Arc<
+        RwLock<HashMap<String, (Vec<auth::ManagedGuild>, chrono::DateTime<Utc>)>>,
+    > = Arc::new(RwLock::new(HashMap::new()));
 
     // Periodically drop expired sessions (and their guild_cache entry) so memory doesn't keep
     // growing over long uptime (self-hosted bot/web processes are usually never restarted).

@@ -196,10 +196,7 @@ pub async fn list_reminders_for_event(
 
 /// Claims due, unsent reminders, locking the rows (SKIP LOCKED) so this is safe to call
 /// from multiple worker instances at once without sending duplicate notifications.
-pub async fn claim_due_reminders(
-    pool: &PgPool,
-    limit: i64,
-) -> sqlx::Result<Vec<DueReminder>> {
+pub async fn claim_due_reminders(pool: &PgPool, limit: i64) -> sqlx::Result<Vec<DueReminder>> {
     let mut tx = pool.begin().await?;
 
     let due = sqlx::query_as::<_, DueReminder>(

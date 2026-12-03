@@ -43,7 +43,16 @@ async fn send_due_reminders(
 
         let mut translations = Vec::new();
         for lang in &translate_languages {
-            match translate_cached(pool, translator, reminder.event_id, lang, &reminder.title, &reminder.description).await {
+            match translate_cached(
+                pool,
+                translator,
+                reminder.event_id,
+                lang,
+                &reminder.title,
+                &reminder.description,
+            )
+            .await
+            {
                 Ok((title, description)) => translations.push((lang.clone(), title, description)),
                 Err(err) => tracing::warn!("failed to translate to {lang}: {err:?}"),
             }
@@ -93,8 +102,14 @@ async fn translate_cached(
     let translated_title = translator.translate(title, lang).await?;
     let translated_description = translator.translate(description, lang).await?;
 
-    db::queries::cache_translation(pool, event_id, lang, &translated_title, &translated_description)
-        .await?;
+    db::queries::cache_translation(
+        pool,
+        event_id,
+        lang,
+        &translated_title,
+        &translated_description,
+    )
+    .await?;
 
     Ok((translated_title, translated_description))
 }

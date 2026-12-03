@@ -117,7 +117,10 @@ struct RawGuildRef {
     id: String,
 }
 
-async fn fetch_bot_guild_ids(http: &reqwest::Client, bot_token: &str) -> anyhow::Result<HashSet<u64>> {
+async fn fetch_bot_guild_ids(
+    http: &reqwest::Client,
+    bot_token: &str,
+) -> anyhow::Result<HashSet<u64>> {
     let guilds: Vec<RawGuildRef> = http
         .get(format!("{API_BASE}/users/@me/guilds"))
         .header("Authorization", format!("Bot {bot_token}"))
@@ -127,7 +130,10 @@ async fn fetch_bot_guild_ids(http: &reqwest::Client, bot_token: &str) -> anyhow:
         .json()
         .await?;
 
-    Ok(guilds.into_iter().filter_map(|g| g.id.parse().ok()).collect())
+    Ok(guilds
+        .into_iter()
+        .filter_map(|g| g.id.parse().ok())
+        .collect())
 }
 
 #[derive(Debug, Deserialize)]

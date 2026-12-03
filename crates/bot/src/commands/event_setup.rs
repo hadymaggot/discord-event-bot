@@ -16,7 +16,8 @@ use crate::{Context, Error};
 )]
 pub async fn event_setup(
     ctx: Context<'_>,
-    #[description = "Channel untuk pengumuman & pengingat event"] announce_channel: serenity::Channel,
+    #[description = "Channel untuk pengumuman & pengingat event"]
+    announce_channel: serenity::Channel,
     #[description = "Role yang di-mention saat ada event baru (opsional)"] mention_role: Option<
         serenity::Role,
     >,
@@ -41,7 +42,8 @@ pub async fn event_setup(
         Some(raw) => match db::time::parse_reminder_minutes(&raw) {
             Some(values) => values,
             None => {
-                ctx.say("Format reminder tidak valid. Contoh: 1440,60,10,0").await?;
+                ctx.say("Format reminder tidak valid. Contoh: 1440,60,10,0")
+                    .await?;
                 return Ok(());
             }
         },
