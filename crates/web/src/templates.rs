@@ -485,6 +485,7 @@ a:hover{{text-decoration:underline}}
 }}
 h1{{font-size:1.7rem;font-weight:700;margin:0 0 .5rem;letter-spacing:-.01em;color:var(--text)}}
 .guild-header{{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem}}
+.guild-header h1{{margin:0}}
 .guild-identity{{display:flex;align-items:center;gap:.8rem;min-width:0}}
 .guild-identity h1{{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .guild-actions{{display:flex;gap:.6rem;flex-wrap:wrap}}
@@ -509,6 +510,8 @@ button.danger:hover{{background:rgba(255,138,61,.12);border-color:#ff8a3d}}
 table{{width:100%;border-collapse:collapse;margin-top:.6rem;font-size:.88rem}}
 th, td{{text-align:left;padding:.6rem .4rem;border-bottom:1px solid var(--line);vertical-align:middle}}
 th{{font-family:var(--mono);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}}
+td button, td .btn{{margin-top:0}}
+.icon-btn{{padding:.4rem .6rem;font-size:.85rem;line-height:1;min-width:2.3rem;justify-content:center}}
 .guild-table th:first-child, .guild-table td:first-child{{width:2.6rem}}
 .guild-table th:last-child, .guild-table td:last-child{{width:1%;white-space:nowrap;text-align:right}}
 .muted{{color:var(--muted);font-size:.85rem}}
@@ -798,7 +801,7 @@ pub fn page_passkey_setup(lang: Lang, creds: &[db::models::WebauthnCredentialRow
 <td class="muted">{}</td>
 <td>
 <form method="post" action="/passkey/{id_hex}/delete" style="margin:0">
-<button class="danger" type="submit">{delete_label}</button>
+<button class="danger icon-btn" type="submit" title="{delete_label}" aria-label="{delete_label}">&times;</button>
 </form>
 </td>
 </tr>"#,
@@ -864,12 +867,12 @@ pub fn page_admin_approvals(lang: Lang, admins: &[db::models::DashboardAdmin]) -
                 String::new()
             } else if a.approved {
                 format!(
-                    r#"<form method="post" action="/admin/approvals/{}/revoke" style="margin:0"><button class="danger" type="submit">{revoke_label}</button></form>"#,
+                    r#"<form method="post" action="/admin/approvals/{}/revoke" style="margin:0"><button class="danger icon-btn" type="submit" title="{revoke_label}" aria-label="{revoke_label}">&times;</button></form>"#,
                     a.discord_user_id
                 )
             } else {
                 format!(
-                    r#"<form method="post" action="/admin/approvals/{}/approve" style="margin:0"><button type="submit">{approve_label}</button></form>"#,
+                    r#"<form method="post" action="/admin/approvals/{}/approve" style="margin:0"><button class="icon-btn" type="submit" title="{approve_label}" aria-label="{approve_label}">&check;</button></form>"#,
                     a.discord_user_id
                 )
             };
@@ -941,7 +944,7 @@ pub fn page_home(
 <td class="mono muted">{}</td>
 <td>{member_count}</td>
 <td>{role_label}</td>
-<td><a href="/guild/{}" class="btn btn-sm">{manage_label}</a></td>
+<td><a href="/guild/{}" class="btn btn-sm icon-btn" title="{manage_label}" aria-label="{manage_label}">&rarr;</a></td>
 </tr>"#,
                     esc(&g.name),
                     g.id,
@@ -983,6 +986,16 @@ pub fn page_home(
             t(lang, "Set up passkey", "Siapkan passkey"),
         )
     };
+    // Only show the header's "Passkey" link once the banner CTA above isn't already offering
+    // the same /passkey/setup destination -- avoids showing two buttons for the same action.
+    let passkey_header_link = if has_passkey {
+        format!(
+            r#"<a href="/passkey/setup" class="btn btn-sm">{}</a>"#,
+            t(lang, "Passkey", "Passkey")
+        )
+    } else {
+        String::new()
+    };
     let admin_link = if is_owner {
         let badge = if pending_count > 0 {
             format!(" ({pending_count})")
@@ -1005,7 +1018,7 @@ pub fn page_home(
 <div class="guild-header">
 <h1>{} {}</h1>
 <div class="guild-actions">
-<a href="/passkey/setup" class="btn btn-sm">{}</a>
+{passkey_header_link}
 {admin_link}
 </div>
 </div>
@@ -1014,7 +1027,6 @@ pub fn page_home(
 </div>"#,
             t(lang, "Hello,", "Halo,"),
             esc(username),
-            t(lang, "Passkey", "Passkey"),
             t(lang, "Servers you manage", "Server yang kamu kelola"),
         ),
         true,
@@ -1097,7 +1109,7 @@ pub fn page_guild(
 <td>{yes_label} {} / {maybe_label} {} / {no_label} {}</td>
 <td>
 <form method="post" action="/guild/{guild_id}/events/{}/delete" style="margin:0">
-<button class="danger" type="submit">{cancel_label}</button>
+<button class="danger icon-btn" type="submit" title="{cancel_label}" aria-label="{cancel_label}">&times;</button>
 </form>
 </td>
 </tr>"#,
