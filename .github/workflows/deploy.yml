@@ -1,0 +1,50 @@
+name: Deploy
+
+# Runs directly on the Wahana server via a self-hosted runner (see README.md,
+# "CI/CD"), so no SSH secrets are needed: the runner already has local access to
+# docker and to the persistent deploy directory (~/discord-event-bot), which
+# holds the real .env and the named Docker volumes (database, translation models).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, discord-event-bot]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync source into the persistent deploy directory
+        # --delete removes files that no longer exist in this checkout, but never
+        # touches .env: it is excluded, not tracked in git, and only ever edited
+        # by hand directly on the server.
+        run: |
+          rsync -a --delete \
+            --exclude '.git' \
+            --exclude '.env' \
+            --exclude '.github' \
+            "$GITHUB_WORKSPACE"/ "$HOME/discord-event-bot"/
+
+      - name: Build images
+        working-directory: ${{ github.workspace }}
+        run: |
+          cd "$HOME/discord-event-bot"
+          docker compose build
+
+      - name: Deploy
+        run: |
+          cd "$HOME/discord-event-bot"
+          docker compose up -d
+
+      - name: Verify containers are running
+        run: |
+          cd "$HOME/discord-event-bot"
+          sleep 10
+          docker compose ps
+          if docker compose ps --status restarting --status exited -q | grep -q .; then
+            echo "::error::One or more containers are not running after deploy"
+            docker compose logs --tail 50
+            exit 1
+          fi

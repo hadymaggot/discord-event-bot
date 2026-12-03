@@ -1,0 +1,321 @@
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::models::{DueReminder, Event, EventReminder, EventTranslation, GuildConfig, RsvpCounts};
+
+// ---------- guild_configs ----------
+
+pub async fn get_guild_config(pool: &PgPool, guild_id: i64) -> sqlx::Result<Option<GuildConfig>> {
+    sqlx::query_as::<_, GuildConfig>("SELECT * FROM guild_configs WHERE guild_id = $1")
+        .bind(guild_id)
+        .fetch_optional(pool)
+        .await
+}
+
+pub async fn upsert_guild_config(
+    pool: &PgPool,
+    guild_id: i64,
+    announce_channel_id: Option<i64>,
+    mention_role_id: Option<i64>,
+    timezone: &str,
+    default_reminder_minutes: &[i32],
+    translate_languages: &[String],
+) -> sqlx::Result<GuildConfig> {
+    sqlx::query_as::<_, GuildConfig>(
+        r#"
+        INSERT INTO guild_configs (guild_id, announce_channel_id, mention_role_id, timezone, default_reminder_minutes, translate_languages)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (guild_id) DO UPDATE SET
+            announce_channel_id = EXCLUDED.announce_channel_id,
+            mention_role_id = EXCLUDED.mention_role_id,
+            timezone = EXCLUDED.timezone,
+            default_reminder_minutes = EXCLUDED.default_reminder_minutes,
+            translate_languages = EXCLUDED.translate_languages
+        RETURNING *
+        "#,
+    )
+    .bind(guild_id)
+    .bind(announce_channel_id)
+    .bind(mention_role_id)
+    .bind(timezone)
+    .bind(default_reminder_minutes)
+    .bind(translate_languages)
+    .fetch_one(pool)
+    .await
+}
+
+// ---------- events ----------
+
+#[allow(clippy::too_many_arguments)]
+pub async fn create_event(
+    pool: &PgPool,
+    guild_id: i64,
+    channel_id: i64,
+    creator_id: i64,
+    title: &str,
+    description: &str,
+    start_time_utc: DateTime<Utc>,
+    recurrence: &str,
+    max_participants: Option<i32>,
+    reminder_offsets: &[i32],
+) -> sqlx::Result<Event> {
+    let mut tx = pool.begin().await?;
+
+    let event = sqlx::query_as::<_, Event>(
+        r#"
+        INSERT INTO events (guild_id, channel_id, creator_id, title, description, start_time_utc, recurrence, max_participants)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        RETURNING *
+        "#,
+    )
+    .bind(guild_id)
+    .bind(channel_id)
+    .bind(creator_id)
+    .bind(title)
+    .bind(description)
+    .bind(start_time_utc)
+    .bind(recurrence)
+    .bind(max_participants)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    for offset in reminder_offsets {
+        sqlx::query("INSERT INTO event_reminders (event_id, offset_minutes) VALUES ($1, $2)")
+            .bind(event.id)
+            .bind(offset)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    tx.commit().await?;
+    Ok(event)
+}
+
+pub async fn set_announcement_message_id(
+    pool: &PgPool,
+    event_id: Uuid,
+    message_id: i64,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE events SET announcement_message_id = $1 WHERE id = $2")
+        .bind(message_id)
+        .bind(event_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn list_events_for_guild(pool: &PgPool, guild_id: i64) -> sqlx::Result<Vec<Event>> {
+    sqlx::query_as::<_, Event>(
+        "SELECT * FROM events WHERE guild_id = $1 AND status = 'scheduled' ORDER BY start_time_utc ASC",
+    )
+    .bind(guild_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn get_event(pool: &PgPool, event_id: Uuid) -> sqlx::Result<Option<Event>> {
+    sqlx::query_as::<_, Event>("SELECT * FROM events WHERE id = $1")
+        .bind(event_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// Cancels an event belonging to a specific guild. Returns the number of affected rows
+/// so the caller can distinguish "not found" from "success".
+pub async fn cancel_event(pool: &PgPool, guild_id: i64, event_id: Uuid) -> sqlx::Result<u64> {
+    let result = sqlx::query(
+        "UPDATE events SET status = 'cancelled' WHERE id = $1 AND guild_id = $2 AND status = 'scheduled'",
+    )
+    .bind(event_id)
+    .bind(guild_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+pub async fn mark_event_completed(pool: &PgPool, event_id: Uuid) -> sqlx::Result<()> {
+    sqlx::query("UPDATE events SET status = 'completed' WHERE id = $1")
+        .bind(event_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Recurring events whose start time has passed and are still scheduled -- used by the
+/// scheduler to generate the next occurrence.
+pub async fn due_recurring_events(pool: &PgPool) -> sqlx::Result<Vec<Event>> {
+    sqlx::query_as::<_, Event>(
+        "SELECT * FROM events WHERE status = 'scheduled' AND recurrence <> 'none' AND start_time_utc <= now()",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Non-recurring events whose start time passed more than an hour ago -- marked completed
+/// so they stop showing up in /event-list.
+pub async fn due_one_off_events(pool: &PgPool) -> sqlx::Result<Vec<Event>> {
+    sqlx::query_as::<_, Event>(
+        "SELECT * FROM events WHERE status = 'scheduled' AND recurrence = 'none' AND start_time_utc <= now() - interval '1 hour'",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+// ---------- event_reminders ----------
+
+pub async fn clone_reminders_for_new_event(
+    pool: &PgPool,
+    source_event_id: Uuid,
+    new_event_id: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO event_reminders (event_id, offset_minutes)
+        SELECT $2, offset_minutes FROM event_reminders WHERE event_id = $1
+        "#,
+    )
+    .bind(source_event_id)
+    .bind(new_event_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn list_reminders_for_event(
+    pool: &PgPool,
+    event_id: Uuid,
+) -> sqlx::Result<Vec<EventReminder>> {
+    sqlx::query_as::<_, EventReminder>(
+        "SELECT * FROM event_reminders WHERE event_id = $1 ORDER BY offset_minutes DESC",
+    )
+    .bind(event_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Claims due, unsent reminders, locking the rows (SKIP LOCKED) so this is safe to call
+/// from multiple worker instances at once without sending duplicate notifications.
+pub async fn claim_due_reminders(
+    pool: &PgPool,
+    limit: i64,
+) -> sqlx::Result<Vec<DueReminder>> {
+    let mut tx = pool.begin().await?;
+
+    let due = sqlx::query_as::<_, DueReminder>(
+        r#"
+        SELECT
+            er.id AS reminder_id,
+            er.offset_minutes,
+            e.id AS event_id,
+            e.guild_id,
+            e.channel_id,
+            e.title,
+            e.description,
+            e.start_time_utc
+        FROM event_reminders er
+        JOIN events e ON e.id = er.event_id
+        WHERE er.sent_at IS NULL
+          AND e.status = 'scheduled'
+          AND e.start_time_utc - (er.offset_minutes * interval '1 minute') <= now()
+        ORDER BY e.start_time_utc ASC
+        LIMIT $1
+        FOR UPDATE OF er SKIP LOCKED
+        "#,
+    )
+    .bind(limit)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    for reminder in &due {
+        sqlx::query("UPDATE event_reminders SET sent_at = now() WHERE id = $1")
+            .bind(reminder.reminder_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    tx.commit().await?;
+    Ok(due)
+}
+
+// ---------- event_rsvps ----------
+
+pub async fn upsert_rsvp(
+    pool: &PgPool,
+    event_id: Uuid,
+    user_id: i64,
+    status: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO event_rsvps (event_id, user_id, status)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (event_id, user_id) DO UPDATE SET status = EXCLUDED.status, responded_at = now()
+        "#,
+    )
+    .bind(event_id)
+    .bind(user_id)
+    .bind(status)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn rsvp_counts(pool: &PgPool, event_id: Uuid) -> sqlx::Result<RsvpCounts> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT status, COUNT(*) FROM event_rsvps WHERE event_id = $1 GROUP BY status",
+    )
+    .bind(event_id)
+    .fetch_all(pool)
+    .await?;
+
+    let mut counts = RsvpCounts::default();
+    for (status, count) in rows {
+        match status.as_str() {
+            "yes" => counts.yes = count,
+            "maybe" => counts.maybe = count,
+            "no" => counts.no = count,
+            _ => {}
+        }
+    }
+    Ok(counts)
+}
+
+// ---------- event_translations ----------
+
+pub async fn get_cached_translation(
+    pool: &PgPool,
+    event_id: Uuid,
+    lang_code: &str,
+) -> sqlx::Result<Option<EventTranslation>> {
+    sqlx::query_as::<_, EventTranslation>(
+        "SELECT * FROM event_translations WHERE event_id = $1 AND lang_code = $2",
+    )
+    .bind(event_id)
+    .bind(lang_code)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn cache_translation(
+    pool: &PgPool,
+    event_id: Uuid,
+    lang_code: &str,
+    title: &str,
+    description: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO event_translations (event_id, lang_code, title, description)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (event_id, lang_code) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description
+        "#,
+    )
+    .bind(event_id)
+    .bind(lang_code)
+    .bind(title)
+    .bind(description)
+    .execute(pool)
+    .await?;
+    Ok(())
+}

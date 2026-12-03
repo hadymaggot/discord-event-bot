@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      # Must match the username/password/db name encoded in DATABASE_URL in .env.
+      POSTGRES_USER: ${POSTGRES_USER:-event_bot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-event_bot}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-event_bot}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # Deliberately NOT exposed to the host: only `bot` and `web` on this docker network
+    # are allowed to touch the database directly.
+
+  libretranslate:
+    image: libretranslate/libretranslate:latest
+    restart: unless-stopped
+    environment:
+      LT_LOAD_ONLY: en,id
+    volumes:
+      - libretranslate-models:/home/libretranslate/.local
+
+  bot:
+    build: .
+    image: event-bot:local
+    command: ["/app/bot"]
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      libretranslate:
+        condition: service_started
+
+  web:
+    build: .
+    image: event-bot:local
+    command: ["/app/web"]
+    restart: unless-stopped
+    env_file: .env
+    # Bound to loopback only: the Cloudflare Tunnel on this host reaches it via
+    # localhost, and this server already uses other ports on 0.0.0.0 for other
+    # apps, so the dashboard should not be reachable directly over the LAN.
+    # Port 8099 (not 8080).
+    ports:
+      - "127.0.0.1:8099:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  libretranslate-models:

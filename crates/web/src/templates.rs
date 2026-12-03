@@ -1,0 +1,353 @@
+use db::models::{Event, GuildConfig, RsvpCounts};
+
+use crate::auth::ManagedGuild;
+use crate::i18n::{t, Lang};
+
+pub fn esc(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn layout(lang: Lang, title: &str, body: &str) -> String {
+    let en_current = if lang == Lang::En { r#" aria-current="page""# } else { "" };
+    let id_current = if lang == Lang::Id { r#" aria-current="page""# } else { "" };
+    let back_label = t(lang, "Server List", "Daftar Server");
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="{lang_code}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} — Event Bot Dashboard</title>
+<link rel="icon" href="https://hadymaggot.github.io/assets/images/ico2.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{{
+  --primary:#7AC55A; --secondary:#C3DB65; --dark:#121212; --text:#f3f5f3; --muted:#9bb39b;
+  --line:rgba(122,197,90,.22); --mono:'JetBrains Mono',monospace; --sans:'Poppins',sans-serif;
+}}
+*{{box-sizing:border-box}}
+body{{
+  margin:0;color:var(--text);font-family:var(--sans);line-height:1.6;min-height:100vh;
+  background:radial-gradient(760px 420px at 50% -10%, rgba(122,197,90,.08), transparent 62%), var(--dark);
+  padding-bottom:2.5rem;
+}}
+a{{color:var(--primary);text-decoration:none}}
+a:hover{{text-decoration:underline}}
+.topbar{{display:flex;align-items:center;gap:1rem;padding:1rem 1.4rem;font-family:var(--mono);font-size:.82rem;max-width:880px;margin:0 auto}}
+.topbar a{{color:var(--muted)}}
+.topbar a:hover{{color:var(--primary)}}
+.tb-lang{{margin-left:auto;display:inline-flex;align-items:center;gap:.5rem}}
+.tb-lang img{{vertical-align:-3px;border-radius:2px;display:block}}
+.tb-lang a{{line-height:0}}
+.tb-lang a[aria-current]{{opacity:1}}
+.tb-lang a:not([aria-current]){{opacity:.55}}
+.tb-lang a:hover{{opacity:1}}
+.wrap{{max-width:880px;margin:0 auto;padding:0 1.2rem}}
+.card{{
+  background:linear-gradient(180deg,rgba(24,28,24,.84),rgba(16,16,16,.86));
+  border:1px solid var(--line);border-radius:16px;padding:1.7rem 1.9rem;margin-bottom:1.2rem;
+  box-shadow:0 20px 60px rgba(0,0,0,.4);
+}}
+h1{{font-size:1.7rem;font-weight:700;margin:0 0 .5rem;letter-spacing:-.01em;color:var(--text)}}
+h2{{font-family:var(--mono);font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--secondary);margin:0 0 1.1rem;font-weight:600}}
+label{{display:block;margin-top:1rem;font-weight:600;font-size:.85rem;color:#d4ddd4}}
+input, select, textarea{{
+  width:100%;padding:.6rem .75rem;margin-top:.4rem;border:1px solid var(--line);border-radius:8px;
+  background:rgba(255,255,255,.04);color:var(--text);font-family:var(--sans);font-size:.92rem;
+}}
+input:focus, select:focus, textarea:focus{{outline:none;border-color:var(--primary)}}
+select option{{background:#161a16;color:var(--text)}}
+button, .btn{{
+  display:inline-flex;align-items:center;gap:.4rem;border:1px solid rgba(122,197,90,.5);color:var(--primary);
+  background:transparent;padding:.55rem 1.15rem;border-radius:9px;font-family:var(--mono);font-size:.83rem;
+  font-weight:600;cursor:pointer;transition:background-color .2s,border-color .2s;margin-top:1.1rem;text-decoration:none;
+}}
+button:hover, .btn:hover{{background:rgba(122,197,90,.1);border-color:var(--primary);text-decoration:none}}
+button[type=submit]{{background:var(--primary);color:#0c1a0c;border-color:var(--primary)}}
+button[type=submit]:hover{{background:var(--secondary)}}
+button.danger{{border-color:rgba(255,138,61,.5);color:#ff8a3d}}
+button.danger:hover{{background:rgba(255,138,61,.12);border-color:#ff8a3d}}
+table{{width:100%;border-collapse:collapse;margin-top:.6rem;font-size:.88rem}}
+th, td{{text-align:left;padding:.6rem .4rem;border-bottom:1px solid var(--line)}}
+th{{font-family:var(--mono);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}}
+.muted{{color:var(--muted);font-size:.85rem}}
+.brand{{display:flex;align-items:center;gap:.5rem;font-family:var(--mono);font-size:.78rem;color:var(--secondary);opacity:.9;margin:0 0 .9rem}}
+</style>
+</head>
+<body>
+<header class="topbar">
+<a href="/">&larr; {back_label}</a>
+<span class="tb-lang">
+<a href="/lang/en" hreflang="en" lang="en" title="English"{en_current}><img src="https://flagcdn.com/gb.svg" width="20" alt="English"></a>
+<a href="/lang/id" hreflang="id" lang="id" title="Indonesia"{id_current}><img src="https://flagcdn.com/id.svg" width="20" alt="Indonesia"></a>
+</span>
+</header>
+<main class="wrap">
+{body}
+</main>
+</body>
+</html>"#,
+        lang_code = lang.as_str(),
+    )
+}
+
+pub fn page_login(lang: Lang) -> String {
+    let heading = t(lang, "Discord Event Bot — Dashboard", "Bot Event Discord — Dashboard");
+    let desc = t(
+        lang,
+        "Sign in with your Discord account to manage events on the servers you administer.",
+        "Masuk dengan akun Discord untuk mengatur event di server yang kamu kelola.",
+    );
+    let cta = t(lang, "Sign in with Discord", "Masuk dengan Discord");
+
+    layout(
+        lang,
+        t(lang, "Sign in", "Masuk"),
+        &format!(
+            r#"<div class="card">
+<p class="brand">&gt;_ ~/discord-event-bot</p>
+<h1>{heading}</h1>
+<p>{desc}</p>
+<a href="/login"><button type="button">{cta}</button></a>
+</div>"#
+        ),
+    )
+}
+
+pub fn page_home(lang: Lang, username: &str, guilds: &[ManagedGuild]) -> String {
+    let rows = if guilds.is_empty() {
+        format!(
+            r#"<p class="muted">{}</p>"#,
+            t(
+                lang,
+                "No servers you can manage were found here. Make sure the bot is invited to that server and you have Manage Server / Administrator permission.",
+                "Tidak ada server yang bisa kamu kelola di sini. Pastikan bot sudah di-invite ke server tersebut dan kamu punya izin Manage Server / Administrator.",
+            )
+        )
+    } else {
+        guilds
+            .iter()
+            .map(|g| format!(r#"<li><a href="/guild/{}">{}</a></li>"#, g.id, esc(&g.name)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    layout(
+        lang,
+        t(lang, "Server List", "Daftar Server"),
+        &format!(
+            r#"<div class="card">
+<h1>{} {}</h1>
+<p class="muted"><a href="/logout">{}</a></p>
+<h2>{}</h2>
+<ul>{rows}</ul>
+</div>"#,
+            t(lang, "Hello,", "Halo,"),
+            esc(username),
+            t(lang, "Log out", "Keluar"),
+            t(lang, "Servers you manage", "Server yang kamu kelola"),
+        ),
+    )
+}
+
+fn select_options(items: &[(u64, String)], selected: Option<i64>) -> String {
+    items
+        .iter()
+        .map(|(id, name)| {
+            let is_selected = selected == Some(*id as i64);
+            format!(
+                r#"<option value="{id}"{}>{}</option>"#,
+                if is_selected { " selected" } else { "" },
+                esc(name)
+            )
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn page_guild(
+    lang: Lang,
+    guild_id: u64,
+    guild_name: &str,
+    config: Option<&GuildConfig>,
+    channels: &[(u64, String)],
+    roles: &[(u64, String)],
+    events: &[(Event, RsvpCounts)],
+) -> String {
+    let announce_selected = config.and_then(|c| c.announce_channel_id);
+    let role_selected = config.and_then(|c| c.mention_role_id);
+    let timezone = config
+        .map(|c| c.timezone.clone())
+        .unwrap_or_else(|| "Asia/Jakarta".to_string());
+    let reminders = config
+        .map(|c| {
+            c.default_reminder_minutes
+                .iter()
+                .map(|m| m.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_else(|| "1440,60,10,0".to_string());
+    let translate_languages = config
+        .map(|c| c.translate_languages.join(","))
+        .unwrap_or_default();
+
+    let role_options = format!(
+        r#"<option value="">{}</option>{}"#,
+        t(lang, "(none)", "(tidak ada)"),
+        select_options(roles, role_selected)
+    );
+
+    let event_rows = if events.is_empty() {
+        format!(
+            r#"<tr><td colspan="4" class="muted">{}</td></tr>"#,
+            t(lang, "No events scheduled yet.", "Belum ada event terjadwal.")
+        )
+    } else {
+        let yes_label = t(lang, "Yes", "Hadir");
+        let maybe_label = t(lang, "Maybe", "Mungkin");
+        let no_label = t(lang, "No", "Tidak");
+        let cancel_label = t(lang, "Cancel", "Batalkan");
+
+        events
+            .iter()
+            .map(|(event, counts)| {
+                format!(
+                    r#"<tr>
+<td>{}</td>
+<td>{}</td>
+<td>{yes_label} {} / {maybe_label} {} / {no_label} {}</td>
+<td>
+<form method="post" action="/guild/{guild_id}/events/{}/delete" style="margin:0">
+<button class="danger" type="submit">{cancel_label}</button>
+</form>
+</td>
+</tr>"#,
+                    esc(&event.title),
+                    event.start_time_utc.format("%Y-%m-%d %H:%M UTC"),
+                    counts.yes,
+                    counts.maybe,
+                    counts.no,
+                    event.id
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    layout(
+        lang,
+        guild_name,
+        &format!(
+            r#"<div class="card">
+<h1>{guild_name_esc}</h1>
+</div>
+
+<div class="card">
+<h2>{settings_heading}</h2>
+<form method="post" action="/guild/{guild_id}/config">
+<label>{announce_label}</label>
+<select name="announce_channel_id" required>
+<option value="">{choose_channel}</option>
+{channel_options}
+</select>
+
+<label>{role_label}</label>
+<select name="mention_role_id">
+{role_options}
+</select>
+
+<label>{timezone_label}</label>
+<input type="text" name="timezone" value="{timezone_esc}" required>
+
+<label>{reminders_label}</label>
+<input type="text" name="default_reminder_minutes" value="{reminders_esc}" required>
+
+<label>{translate_label}</label>
+<input type="text" name="translate_languages" value="{translate_languages_esc}" placeholder="en,ja">
+
+<button type="submit">{save_settings}</button>
+</form>
+</div>
+
+<div class="card">
+<h2>{new_event_heading}</h2>
+<form method="post" action="/guild/{guild_id}/events">
+<label>{title_label}</label>
+<input type="text" name="title" required>
+
+<label>{description_label}</label>
+<textarea name="description" rows="3"></textarea>
+
+<label>{start_time_label}</label>
+<input type="text" name="start_time" placeholder="2026-12-05 20:00" required>
+
+<label>{recurrence_label}</label>
+<select name="recurrence">
+<option value="none">{recurrence_none}</option>
+<option value="daily">{recurrence_daily}</option>
+<option value="weekly">{recurrence_weekly}</option>
+<option value="monthly">{recurrence_monthly}</option>
+</select>
+
+<label>{max_participants_label}</label>
+<input type="number" name="max_participants" min="1">
+
+<button type="submit">{create_event}</button>
+</form>
+</div>
+
+<div class="card">
+<h2>{scheduled_heading}</h2>
+<table>
+<tr><th>{col_title}</th><th>{col_start}</th><th>{col_rsvp}</th><th></th></tr>
+{event_rows}
+</table>
+</div>"#,
+            guild_name_esc = esc(guild_name),
+            settings_heading = t(lang, "Server Settings", "Pengaturan Server"),
+            announce_label = t(lang, "Announcement Channel", "Channel Pengumuman"),
+            choose_channel = t(lang, "(choose a channel)", "(pilih channel)"),
+            channel_options = select_options(channels, announce_selected),
+            role_label = t(lang, "Role to mention (optional)", "Role yang di-mention (opsional)"),
+            timezone_label = t(lang, "Timezone (IANA name, e.g. Asia/Jakarta)", "Timezone (nama IANA, contoh: Asia/Jakarta)"),
+            timezone_esc = esc(&timezone),
+            reminders_label = t(lang, "Default reminders (minutes, comma-separated)", "Reminder default (menit, pisah koma)"),
+            reminders_esc = esc(&reminders),
+            translate_label = t(
+                lang,
+                "Announcement translation languages (language codes, comma-separated, leave empty if not needed)",
+                "Bahasa terjemahan pengumuman (kode bahasa, pisah koma, kosongkan jika tidak perlu)",
+            ),
+            translate_languages_esc = esc(&translate_languages),
+            save_settings = t(lang, "Save Settings", "Simpan Pengaturan"),
+            new_event_heading = t(lang, "Create New Event", "Buat Event Baru"),
+            title_label = t(lang, "Title", "Judul"),
+            description_label = t(lang, "Description", "Deskripsi"),
+            start_time_label = t(
+                lang,
+                "Start time (YYYY-MM-DD HH:MM, in the server timezone above)",
+                "Waktu Mulai (YYYY-MM-DD HH:MM, sesuai timezone server di atas)",
+            ),
+            recurrence_label = t(lang, "Recurrence", "Berulang"),
+            recurrence_none = t(lang, "No recurrence", "Tidak berulang"),
+            recurrence_daily = t(lang, "Daily", "Harian"),
+            recurrence_weekly = t(lang, "Weekly", "Mingguan"),
+            recurrence_monthly = t(lang, "Monthly", "Bulanan"),
+            max_participants_label = t(lang, "Max participants (optional)", "Maksimal peserta (opsional)"),
+            create_event = t(lang, "Create Event", "Buat Event"),
+            scheduled_heading = t(lang, "Scheduled Events", "Event Terjadwal"),
+            col_title = t(lang, "Title", "Judul"),
+            col_start = t(lang, "Start Time", "Waktu Mulai"),
+            col_rsvp = "RSVP",
+        ),
+    )
+}
