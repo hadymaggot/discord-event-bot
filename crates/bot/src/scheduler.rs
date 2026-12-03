@@ -167,6 +167,7 @@ async fn advance_recurring_events(pool: &PgPool) -> anyhow::Result<()> {
             &event.recurrence,
             event.max_participants,
             &reminder_offsets,
+            event.icon.as_deref(),
         )
         .await?;
 

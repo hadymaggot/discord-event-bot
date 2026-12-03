@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
 
 pub const DEFAULT_REMINDER_MINUTES: [i32; 4] = [1440, 60, 10, 0];
 
@@ -75,6 +75,22 @@ pub fn next_rule_occurrence(
         }
         _ => None,
     }
+}
+
+/// Converts a UTC instant to its local date and minutes-since-local-midnight in `tz_str`.
+/// Used by the weekly digest to figure out which local day/time an event's `start_time_utc`
+/// falls on.
+pub fn utc_to_local_date_and_minutes(tz_str: &str, utc: DateTime<Utc>) -> Option<(NaiveDate, i32)> {
+    let tz: chrono_tz::Tz = tz_str.parse().ok()?;
+    let local = utc.with_timezone(&tz);
+    let minutes = local.time().hour() as i32 * 60 + local.time().minute() as i32;
+    Some((local.date_naive(), minutes))
+}
+
+/// Today's date in `tz_str`, used as the anchor for computing the weekly digest's window.
+pub fn today_in_tz(tz_str: &str) -> Option<NaiveDate> {
+    let tz: chrono_tz::Tz = tz_str.parse().ok()?;
+    Some(Utc::now().with_timezone(&tz).date_naive())
 }
 
 /// Parses a comma-separated list of reminder minutes, e.g. "1440,60,10,0".

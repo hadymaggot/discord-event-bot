@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -8,7 +10,7 @@ use serde::Deserialize;
 
 use crate::i18n::{self, t, Lang};
 use crate::passkey;
-use crate::{auth, discord_api, templates, AppState, Session};
+use crate::{auth, digest, discord_api, templates, AppState, Session};
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -23,6 +25,12 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/guild/:id/events/:event_id/delete",
             post(post_delete_event),
+        )
+        .route("/guild/:id/digest", post(post_digest))
+        .route("/guild/:id/collaborators", post(post_add_collaborator))
+        .route(
+            "/guild/:id/collaborators/:user_id/delete",
+            post(post_remove_collaborator),
         )
         .route("/passkey/setup", get(passkey::passkey_setup_page))
         .route("/passkey/:id/delete", post(passkey::delete_passkey))
@@ -71,6 +79,20 @@ pub(crate) async fn require_approved(state: &AppState, session: &Session) -> boo
         .ok()
         .flatten()
         .map(|a| a.approved)
+        .unwrap_or(false)
+}
+
+/// Whether this session's Discord account is the dashboard owner/superadmin -- checked fresh on
+/// every call (not cached in the session) for the same reason as `require_approved`. The owner
+/// is the only role that can see every guild the bot manages and bypass per-guild Discord
+/// permission checks; every other admin stays scoped to guilds they actually have access to
+/// (see `verify_guild_access`/`verify_direct_guild_access`).
+pub(crate) async fn is_owner(state: &AppState, session: &Session) -> bool {
+    db::queries::get_dashboard_admin(&state.pool, session.user_id as i64)
+        .await
+        .ok()
+        .flatten()
+        .map(|a| a.is_owner)
         .unwrap_or(false)
 }
 
@@ -126,13 +148,38 @@ async fn verified_guilds(
 /// Re-verifies guild access DIRECTLY with Discord using the user's access token (not just the
 /// list captured at login) -- so a revoked admin role/permission on Discord takes effect for
 /// every write action (create/delete event, change settings) within `GUILD_CACHE_TTL_SECONDS`,
-/// instead of waiting for the session to end.
+/// instead of waiting for the session to end. A user without Discord-side permission there is
+/// still allowed in if they were explicitly added as a collaborator for that guild (see
+/// `verify_direct_guild_access` for the stricter check used to gate collaborator management
+/// itself).
 async fn verify_guild_access(
     state: &AppState,
     session_token: &str,
     session: &Session,
     guild_id: u64,
 ) -> bool {
+    if verify_direct_guild_access(state, session_token, session, guild_id).await {
+        return true;
+    }
+    db::queries::is_guild_collaborator(&state.pool, guild_id as i64, session.user_id as i64)
+        .await
+        .unwrap_or(false)
+}
+
+/// True when the user has real Discord-side Manage Server/Administrator permission in that
+/// guild, OR is the dashboard owner/superadmin (who can manage every guild the bot is in) --
+/// never satisfied by a collaborator grant alone. Used to gate collaborator management
+/// (adding/removing collaborators) so an ordinary collaborator can't grant further collaborator
+/// access themselves.
+async fn verify_direct_guild_access(
+    state: &AppState,
+    session_token: &str,
+    session: &Session,
+    guild_id: u64,
+) -> bool {
+    if is_owner(state, session).await {
+        return true;
+    }
     verified_guilds(state, session_token, &session.access_token)
         .await
         .iter()
@@ -189,10 +236,44 @@ async fn home(State(state): State<AppState>, headers: HeaderMap) -> Response {
         0
     };
 
+    // The owner/superadmin sees every guild the bot is installed in, regardless of their own
+    // Discord permissions there. Every other admin stays scoped to guilds they personally
+    // manage on Discord, plus any guild they were explicitly added to as a collaborator
+    // (fetched via the bot token, since they may have no OAuth-side visibility into it at all).
+    let guilds = if admin.is_owner {
+        discord_api::fetch_all_bot_guilds(&state.http, &state.config.discord_bot_token)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!("failed to list all bot guilds for owner view: {err:?}");
+                session.managed_guilds.clone()
+            })
+    } else {
+        let mut guilds = session.managed_guilds.clone();
+        let collaborator_guild_ids =
+            db::queries::list_collaborator_guild_ids_for_user(&state.pool, session.user_id as i64)
+                .await
+                .unwrap_or_default();
+        for guild_id in collaborator_guild_ids {
+            if guilds.iter().any(|g| g.id == guild_id as u64) {
+                continue;
+            }
+            if let Ok(info) = discord_api::fetch_guild_info(
+                &state.http,
+                &state.config.discord_bot_token,
+                guild_id as u64,
+            )
+            .await
+            {
+                guilds.push(info);
+            }
+        }
+        guilds
+    };
+
     Html(templates::page_home(
         lang,
         &session.username,
-        &session.managed_guilds,
+        &guilds,
         has_passkey,
         admin.is_owner,
         pending_count,
@@ -388,10 +469,26 @@ async fn guild_dashboard(
             .into_response();
     }
     let managed_guild = session.managed_guilds.iter().find(|g| g.id == guild_id);
-    let guild_name = managed_guild
-        .map(|g| g.name.clone())
-        .unwrap_or_else(|| guild_id.to_string());
-    let guild_icon = managed_guild.and_then(|g| g.icon.clone());
+    let (guild_name, guild_icon) = match managed_guild {
+        Some(g) => (g.name.clone(), g.icon.clone()),
+        // Collaborator-only access: the viewer has no OAuth-side visibility into this guild,
+        // so fetch its name/icon via the bot token instead.
+        None => match discord_api::fetch_guild_info(
+            &state.http,
+            &state.config.discord_bot_token,
+            guild_id,
+        )
+        .await
+        {
+            Ok(info) => (info.name, info.icon),
+            Err(_) => (guild_id.to_string(), None),
+        },
+    };
+    let can_manage_collaborators =
+        verify_direct_guild_access(&state, &session_token, &session, guild_id).await;
+    let collaborators = db::queries::list_collaborators_for_guild(&state.pool, guild_id as i64)
+        .await
+        .unwrap_or_default();
 
     let config = match db::queries::get_guild_config(&state.pool, guild_id as i64).await {
         Ok(c) => c,
@@ -446,6 +543,8 @@ async fn guild_dashboard(
         &channels,
         &roles,
         &events_with_counts,
+        &collaborators,
+        can_manage_collaborators,
     ))
     .into_response()
 }
@@ -560,6 +659,7 @@ struct EventForm {
     /// Empty string/array means "does not repeat".
     recurrence_rules: String,
     max_participants: String,
+    icon: String,
 }
 
 #[derive(Deserialize)]
@@ -696,6 +796,12 @@ async fn post_event(
             .into_response();
     };
     let max_participants = form.max_participants.trim().parse::<i32>().ok();
+    let icon = form.icon.trim();
+    let icon = if icon.is_empty() || icon.chars().count() > 8 {
+        None
+    } else {
+        Some(icon)
+    };
 
     let event = match db::queries::create_event(
         &state.pool,
@@ -708,6 +814,7 @@ async fn post_event(
         "none",
         max_participants,
         &config.default_reminder_minutes,
+        icon,
     )
     .await
     {
@@ -780,6 +887,221 @@ async fn post_delete_event(
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             t(lang, "Failed to cancel event.", "Gagal membatalkan event."),
+        )
+            .into_response();
+    }
+
+    Redirect::to(&format!("/guild/{guild_id}")).into_response()
+}
+
+async fn post_digest(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(guild_id): Path<u64>,
+) -> Response {
+    let lang = i18n::resolve_lang(&headers);
+    let Some((session_token, session)) = get_session(&state, &headers).await else {
+        return Redirect::to("/login").into_response();
+    };
+    if !require_approved(&state, &session).await {
+        return Redirect::to("/").into_response();
+    }
+    if !verify_guild_access(&state, &session_token, &session, guild_id).await {
+        return (
+            StatusCode::FORBIDDEN,
+            t(
+                lang,
+                "You don't have access to this server.",
+                "Kamu tidak punya akses ke server ini.",
+            ),
+        )
+            .into_response();
+    }
+
+    let config = db::queries::get_guild_config(&state.pool, guild_id as i64)
+        .await
+        .ok()
+        .flatten();
+    let Some(config) = config else {
+        return (
+            StatusCode::BAD_REQUEST,
+            t(
+                lang,
+                "Set up the server (announcement channel) before posting a digest.",
+                "Atur konfigurasi server dulu (channel pengumuman) sebelum mengirim digest.",
+            ),
+        )
+            .into_response();
+    };
+    let Some(announce_channel_id) = config.announce_channel_id else {
+        return (
+            StatusCode::BAD_REQUEST,
+            t(
+                lang,
+                "Announcement channel is not set yet.",
+                "Channel pengumuman belum diatur.",
+            ),
+        )
+            .into_response();
+    };
+    let Some(today) = db::time::today_in_tz(&config.timezone) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            t(lang, "Invalid timezone.", "Timezone tidak valid."),
+        )
+            .into_response();
+    };
+
+    let events = db::queries::list_events_for_guild(&state.pool, guild_id as i64)
+        .await
+        .unwrap_or_default();
+    let rules = db::queries::list_recurrence_rules_for_guild(&state.pool, guild_id as i64)
+        .await
+        .unwrap_or_default();
+    let mut rules_by_event: HashMap<uuid::Uuid, Vec<db::models::EventRecurrenceRule>> =
+        HashMap::new();
+    for rule in rules {
+        rules_by_event.entry(rule.event_id).or_default().push(rule);
+    }
+
+    let week_start = digest::week_start_monday(today);
+    let messages = digest::build_weekly_digest(
+        lang,
+        &events,
+        &rules_by_event,
+        &config.timezone,
+        week_start,
+        config.mention_role_id,
+    );
+
+    for message in &messages {
+        if let Err(err) = discord_api::post_channel_message(
+            &state.http,
+            &state.config.discord_bot_token,
+            announce_channel_id,
+            message,
+            config.mention_role_id,
+        )
+        .await
+        {
+            tracing::error!("failed to post weekly digest: {err:?}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                t(
+                    lang,
+                    "Failed to post the weekly digest.",
+                    "Gagal mengirim digest mingguan.",
+                ),
+            )
+                .into_response();
+        }
+    }
+
+    Redirect::to(&format!("/guild/{guild_id}")).into_response()
+}
+
+#[derive(Deserialize)]
+struct AddCollaboratorForm {
+    discord_user_id: String,
+}
+
+async fn post_add_collaborator(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(guild_id): Path<u64>,
+    Form(form): Form<AddCollaboratorForm>,
+) -> Response {
+    let lang = i18n::resolve_lang(&headers);
+    let Some((session_token, session)) = get_session(&state, &headers).await else {
+        return Redirect::to("/login").into_response();
+    };
+    if !require_approved(&state, &session).await {
+        return Redirect::to("/").into_response();
+    }
+    // Deliberately the STRICTER check -- a collaborator must never be able to grant further
+    // collaborator access, only someone with real Discord-side permission in this guild.
+    if !verify_direct_guild_access(&state, &session_token, &session, guild_id).await {
+        return (
+            StatusCode::FORBIDDEN,
+            t(
+                lang,
+                "You don't have access to this server.",
+                "Kamu tidak punya akses ke server ini.",
+            ),
+        )
+            .into_response();
+    }
+
+    let Ok(target_user_id) = form.discord_user_id.trim().parse::<i64>() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            t(
+                lang,
+                "Invalid Discord user ID.",
+                "Discord user ID tidak valid.",
+            ),
+        )
+            .into_response();
+    };
+
+    if let Err(err) = db::queries::add_guild_collaborator(
+        &state.pool,
+        guild_id as i64,
+        target_user_id,
+        session.user_id as i64,
+    )
+    .await
+    {
+        tracing::error!("{err:?}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            t(
+                lang,
+                "Failed to add collaborator.",
+                "Gagal menambahkan collaborator.",
+            ),
+        )
+            .into_response();
+    }
+
+    Redirect::to(&format!("/guild/{guild_id}")).into_response()
+}
+
+async fn post_remove_collaborator(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+) -> Response {
+    let lang = i18n::resolve_lang(&headers);
+    let Some((session_token, session)) = get_session(&state, &headers).await else {
+        return Redirect::to("/login").into_response();
+    };
+    if !require_approved(&state, &session).await {
+        return Redirect::to("/").into_response();
+    }
+    if !verify_direct_guild_access(&state, &session_token, &session, guild_id).await {
+        return (
+            StatusCode::FORBIDDEN,
+            t(
+                lang,
+                "You don't have access to this server.",
+                "Kamu tidak punya akses ke server ini.",
+            ),
+        )
+            .into_response();
+    }
+
+    if let Err(err) =
+        db::queries::remove_guild_collaborator(&state.pool, guild_id as i64, user_id as i64).await
+    {
+        tracing::error!("{err:?}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            t(
+                lang,
+                "Failed to remove collaborator.",
+                "Gagal menghapus collaborator.",
+            ),
         )
             .into_response();
     }

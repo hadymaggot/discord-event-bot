@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::models::{
     DashboardAdmin, DueReminder, Event, EventRecurrenceRule, EventReminder, EventTranslation,
-    GuildConfig, RsvpCounts, WebauthnCredentialRow,
+    GuildCollaborator, GuildConfig, RsvpCounts, WebauthnCredentialRow,
 };
 
 // ---------- guild_configs ----------
@@ -62,13 +62,14 @@ pub async fn create_event(
     recurrence: &str,
     max_participants: Option<i32>,
     reminder_offsets: &[i32],
+    icon: Option<&str>,
 ) -> sqlx::Result<Event> {
     let mut tx = pool.begin().await?;
 
     let event = sqlx::query_as::<_, Event>(
         r#"
-        INSERT INTO events (guild_id, channel_id, creator_id, title, description, start_time_utc, recurrence, max_participants)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        INSERT INTO events (guild_id, channel_id, creator_id, title, description, start_time_utc, recurrence, max_participants, icon)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING *
         "#,
     )
@@ -80,6 +81,7 @@ pub async fn create_event(
     .bind(start_time_utc)
     .bind(recurrence)
     .bind(max_participants)
+    .bind(icon)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -277,6 +279,24 @@ pub async fn replace_recurrence_rules(
 
     tx.commit().await?;
     Ok(())
+}
+
+/// All recurrence rules for every scheduled event in a guild, in one query -- used by the
+/// weekly digest instead of one query per event.
+pub async fn list_recurrence_rules_for_guild(
+    pool: &PgPool,
+    guild_id: i64,
+) -> sqlx::Result<Vec<EventRecurrenceRule>> {
+    sqlx::query_as::<_, EventRecurrenceRule>(
+        r#"
+        SELECT r.* FROM event_recurrence_rules r
+        JOIN events e ON e.id = r.event_id
+        WHERE e.guild_id = $1 AND e.status = 'scheduled'
+        "#,
+    )
+    .bind(guild_id)
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn list_recurrence_rules_for_event(
@@ -510,6 +530,83 @@ pub async fn delete_webauthn_credential(
     .execute(pool)
     .await?;
     Ok(result.rows_affected())
+}
+
+// ---------- guild_collaborators ----------
+
+pub async fn add_guild_collaborator(
+    pool: &PgPool,
+    guild_id: i64,
+    discord_user_id: i64,
+    added_by_discord_user_id: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO guild_collaborators (guild_id, discord_user_id, added_by_discord_user_id)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (guild_id, discord_user_id) DO NOTHING
+        "#,
+    )
+    .bind(guild_id)
+    .bind(discord_user_id)
+    .bind(added_by_discord_user_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn remove_guild_collaborator(
+    pool: &PgPool,
+    guild_id: i64,
+    discord_user_id: i64,
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM guild_collaborators WHERE guild_id = $1 AND discord_user_id = $2")
+        .bind(guild_id)
+        .bind(discord_user_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn list_collaborators_for_guild(
+    pool: &PgPool,
+    guild_id: i64,
+) -> sqlx::Result<Vec<GuildCollaborator>> {
+    sqlx::query_as::<_, GuildCollaborator>(
+        "SELECT * FROM guild_collaborators WHERE guild_id = $1 ORDER BY created_at ASC",
+    )
+    .bind(guild_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Every guild id a user was added to as a collaborator (not based on their own Discord
+/// permissions) -- used to extend their "servers you manage" list on the home page.
+pub async fn list_collaborator_guild_ids_for_user(
+    pool: &PgPool,
+    discord_user_id: i64,
+) -> sqlx::Result<Vec<i64>> {
+    let rows: Vec<(i64,)> =
+        sqlx::query_as("SELECT guild_id FROM guild_collaborators WHERE discord_user_id = $1")
+            .bind(discord_user_id)
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
+pub async fn is_guild_collaborator(
+    pool: &PgPool,
+    guild_id: i64,
+    discord_user_id: i64,
+) -> sqlx::Result<bool> {
+    let row: Option<(i32,)> = sqlx::query_as(
+        "SELECT 1 FROM guild_collaborators WHERE guild_id = $1 AND discord_user_id = $2",
+    )
+    .bind(guild_id)
+    .bind(discord_user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
 }
 
 pub async fn get_cached_translation(

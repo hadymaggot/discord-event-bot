@@ -37,7 +37,7 @@ fn rsvp_summary(counts: &RsvpCounts, max_participants: Option<i32>) -> String {
 pub fn build_announcement_embed(event: &Event, counts: &RsvpCounts) -> CreateEmbed {
     let unix = event.start_time_utc.timestamp();
     let mut embed = CreateEmbed::new()
-        .title(&event.title)
+        .title(event.display_title())
         .description(&event.description)
         .field("Waktu Mulai", format!("<t:{unix}:F> (<t:{unix}:R>)"), false)
         .field("RSVP", rsvp_summary(counts, event.max_participants), false)

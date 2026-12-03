@@ -1,5 +1,5 @@
 use chrono::Datelike;
-use db::models::{Event, GuildConfig, RsvpCounts};
+use db::models::{Event, GuildCollaborator, GuildConfig, RsvpCounts};
 
 use crate::auth::ManagedGuild;
 use crate::i18n::{t, Lang};
@@ -1087,6 +1087,8 @@ pub fn page_guild(
     channels: &[(u64, String)],
     roles: &[(u64, String)],
     events: &[(Event, RsvpCounts)],
+    collaborators: &[GuildCollaborator],
+    can_manage_collaborators: bool,
 ) -> String {
     let icon_html = guild_icon_html(guild_id, guild_name, guild_icon, 40);
     let announce_selected = config.and_then(|c| c.announce_channel_id);
@@ -1142,7 +1144,7 @@ pub fn page_guild(
 </form>
 </td>
 </tr>"#,
-                    esc(&event.title),
+                    esc(&event.display_title()),
                     event.start_time_utc.format("%Y-%m-%d %H:%M UTC"),
                     counts.yes,
                     counts.maybe,
@@ -1152,6 +1154,58 @@ pub fn page_guild(
             })
             .collect::<Vec<_>>()
             .join("\n")
+    };
+
+    let remove_collaborator_label = t(lang, "Remove", "Hapus");
+    let collaborator_rows = if collaborators.is_empty() {
+        format!(
+            r#"<tr><td colspan="3" class="muted">{}</td></tr>"#,
+            t(lang, "No collaborators yet.", "Belum ada collaborator.")
+        )
+    } else {
+        collaborators
+            .iter()
+            .map(|c| {
+                let remove_btn = if can_manage_collaborators {
+                    format!(
+                        r#"<form method="post" action="/guild/{guild_id}/collaborators/{}/delete" style="margin:0">
+<button class="danger icon-btn" type="submit" title="{remove_collaborator_label}" aria-label="{remove_collaborator_label}">&times;</button>
+</form>"#,
+                        c.discord_user_id
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    r#"<tr>
+<td class="mono">{}</td>
+<td class="mono muted">{}</td>
+<td>{remove_btn}</td>
+</tr>"#,
+                    c.discord_user_id, c.added_by_discord_user_id,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let add_collaborator_form = if can_manage_collaborators {
+        format!(
+            r#"<form method="post" action="/guild/{guild_id}/collaborators" class="form-grid" style="margin-top:0.75rem">
+<div class="field">
+<label>{}</label>
+<input type="text" name="discord_user_id" placeholder="123456789012345678" required>
+</div>
+<button type="submit">{}</button>
+</form>"#,
+            t(
+                lang,
+                "Add collaborator (Discord user ID)",
+                "Tambah collaborator (Discord user ID)"
+            ),
+            t(lang, "Add", "Tambah"),
+        )
+    } else {
+        String::new()
     };
 
     layout(
@@ -1167,6 +1221,10 @@ pub fn page_guild(
 <div class="guild-actions">
 <button type="button" class="btn toggle-btn" data-target="settings-panel" aria-expanded="false" onclick="toggleFit('settings-panel', this)">&gt;_ {settings_heading}</button>
 <button type="button" class="btn toggle-btn" data-target="event-panel" aria-expanded="false" onclick="toggleFit('event-panel', this)">&gt;_ {new_event_heading}</button>
+<button type="button" class="btn toggle-btn" data-target="collab-panel" aria-expanded="false" onclick="toggleFit('collab-panel', this)">&gt;_ {collaborators_heading}</button>
+<form method="post" action="/guild/{guild_id}/digest" style="display:inline;margin:0" onsubmit="return confirm('{confirm_digest}');">
+<button type="submit" class="btn">{digest_btn_label}</button>
+</form>
 </div>
 </div>
 <div id="settings-panel" class="collapsible">
@@ -1218,6 +1276,10 @@ pub fn page_guild(
 <label>{max_participants_label}</label>
 <input type="number" name="max_participants" min="1">
 </div>
+<div class="field">
+<label>{icon_label}</label>
+<input type="text" name="icon" maxlength="8" placeholder="{icon_placeholder}">
+</div>
 <div class="field field-wide">
 <label>{recurrence_label}</label>
 {recurrence_field}
@@ -1231,6 +1293,14 @@ pub fn page_guild(
 <button type="submit">{create_event}</button>
 </form>
 </div>
+
+<div id="collab-panel" class="collapsible">
+<table>
+<tr><th>{col_user_id}</th><th>{col_added_by}</th><th></th></tr>
+{collaborator_rows}
+</table>
+{add_collaborator_form}
+</div>
 </div>
 
 <div class="card">
@@ -1242,6 +1312,15 @@ pub fn page_guild(
 </div>"#,
             guild_name_esc = esc(guild_name),
             settings_heading = t(lang, "Server Settings", "Pengaturan Server"),
+            collaborators_heading = t(lang, "Collaborators", "Collaborator"),
+            confirm_digest = t(
+                lang,
+                "Post this week's event schedule to the announcement channel now?",
+                "Kirim jadwal event minggu ini ke channel pengumuman sekarang?",
+            ),
+            digest_btn_label = t(lang, "Post Weekly Digest", "Kirim Digest Mingguan"),
+            col_user_id = t(lang, "Discord User ID", "Discord User ID"),
+            col_added_by = t(lang, "Added By", "Ditambahkan Oleh"),
             announce_label = t(lang, "Announcement Channel", "Channel Pengumuman"),
             choose_channel = t(lang, "(choose a channel)", "(pilih channel)"),
             channel_options = select_options(channels, announce_selected),
@@ -1286,6 +1365,8 @@ pub fn page_guild(
                 "Max participants (optional)",
                 "Maksimal peserta (opsional)"
             ),
+            icon_label = t(lang, "Icon/emoji (optional)", "Ikon/emoji (opsional)"),
+            icon_placeholder = "⭐",
             create_event = t(lang, "Create Event", "Buat Event"),
             scheduled_heading = t(lang, "Scheduled Events", "Event Terjadwal"),
             col_title = t(lang, "Title", "Judul"),

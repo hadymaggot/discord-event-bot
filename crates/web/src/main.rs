@@ -1,4 +1,5 @@
 mod auth;
+mod digest;
 mod discord_api;
 mod i18n;
 mod passkey;
@@ -52,7 +53,8 @@ pub struct AppState {
     /// Login ceremony state (discoverable/usernameless, or scoped to a remembered user), keyed
     /// by a one-time ceremony id -- this flow runs BEFORE any session exists, so there is no
     /// session token to key it by.
-    pub webauthn_auth_state: Arc<RwLock<HashMap<String, (AuthCeremonyState, chrono::DateTime<Utc>)>>>,
+    pub webauthn_auth_state:
+        Arc<RwLock<HashMap<String, (AuthCeremonyState, chrono::DateTime<Utc>)>>>,
 }
 
 #[tokio::main]

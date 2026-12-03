@@ -158,6 +158,38 @@ pub async fn fetch_manageable_guilds(
         .collect())
 }
 
+/// Every guild the bot is installed in, with name/icon/member count -- used for the dashboard
+/// owner's "all guilds" view, which (unlike `fetch_manageable_guilds`) is NOT scoped to the
+/// viewer's own Discord permissions. Only ever called for a session already confirmed to be the
+/// owner (see `routes::is_owner`); never exposed to a non-owner admin.
+pub async fn fetch_all_bot_guilds(
+    http: &reqwest::Client,
+    bot_token: &str,
+) -> anyhow::Result<Vec<crate::auth::ManagedGuild>> {
+    let guilds: Vec<RawUserGuild> = http
+        .get(format!("{API_BASE}/users/@me/guilds?with_counts=true"))
+        .header("Authorization", format!("Bot {bot_token}"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    Ok(guilds
+        .into_iter()
+        .filter_map(|g| {
+            let id: u64 = g.id.parse().ok()?;
+            Some(crate::auth::ManagedGuild {
+                id,
+                name: g.name,
+                icon: g.icon,
+                owner: false,
+                member_count: g.approximate_member_count,
+            })
+        })
+        .collect())
+}
+
 #[derive(Debug, Deserialize)]
 struct RawGuildRef {
     id: String,
@@ -218,6 +250,39 @@ struct RawRole {
     name: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct RawGuild {
+    name: String,
+    icon: Option<String>,
+    approximate_member_count: Option<u64>,
+}
+
+/// Fetches a single guild's name/icon/member count via the bot token -- used for a guild a
+/// collaborator was granted access to but can't see via their own Discord OAuth token (e.g.
+/// they aren't a member of that guild themselves, or lack Manage Server/Administrator there).
+pub async fn fetch_guild_info(
+    http: &reqwest::Client,
+    bot_token: &str,
+    guild_id: u64,
+) -> anyhow::Result<crate::auth::ManagedGuild> {
+    let g: RawGuild = http
+        .get(format!("{API_BASE}/guilds/{guild_id}?with_counts=true"))
+        .header("Authorization", format!("Bot {bot_token}"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    Ok(crate::auth::ManagedGuild {
+        id: guild_id,
+        name: g.name,
+        icon: g.icon,
+        owner: false,
+        member_count: g.approximate_member_count,
+    })
+}
+
 /// Posts the event announcement message (embed + RSVP buttons) via the REST API directly
 /// with the bot token. Used when an event is created from the web dashboard (this process
 /// has no gateway connection). The button custom_id format ("rsvp:{event_id}:{status}")
@@ -237,7 +302,7 @@ pub async fn post_event_announcement(
         // user input, so don't let Discord parse @everyone/@here/role mentions out of them.
         "allowed_mentions": { "parse": [] },
         "embeds": [{
-            "title": event.title,
+            "title": event.display_title(),
             "description": event.description,
             "color": 0x5865F2,
             "fields": [
@@ -269,6 +334,32 @@ pub async fn post_event_announcement(
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("respons tanpa id pesan"))?;
     Ok(id_str.parse()?)
+}
+
+/// Posts a plain (non-embed) message to a channel, e.g. the weekly digest. If `mention_role_id`
+/// is set, that one role is allowed to actually ping (via `allowed_mentions.roles`); every other
+/// mention in `content` (including @everyone/@here, or any role/user id typed into an event's
+/// title) is suppressed, since `content` is assembled from admin-entered event titles/icons.
+pub async fn post_channel_message(
+    http: &reqwest::Client,
+    bot_token: &str,
+    channel_id: i64,
+    content: &str,
+    mention_role_id: Option<i64>,
+) -> anyhow::Result<()> {
+    let allowed_roles: Vec<String> = mention_role_id
+        .map(|id| vec![id.to_string()])
+        .unwrap_or_default();
+    http.post(format!("{API_BASE}/channels/{channel_id}/messages"))
+        .header("Authorization", format!("Bot {bot_token}"))
+        .json(&serde_json::json!({
+            "content": content,
+            "allowed_mentions": { "parse": [], "roles": allowed_roles },
+        }))
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(())
 }
 
 /// Sends a Discord DM to a user via the bot. Used for approval-flow notifications (a new

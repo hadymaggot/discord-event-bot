@@ -20,6 +20,7 @@ pub async fn event_add(
         String,
     >,
     #[description = "Maksimal peserta (opsional)"] max_participants: Option<i64>,
+    #[description = "Emoji/ikon event (opsional), contoh: ⭐"] icon: Option<String>,
 ) -> Result<(), Error> {
     let guild_id = ctx
         .guild_id()
@@ -79,6 +80,7 @@ pub async fn event_add(
         &recurrence,
         max_participants.map(|v| v as i32),
         &reminder_offsets,
+        icon.as_deref(),
     )
     .await?;
 

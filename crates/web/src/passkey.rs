@@ -9,7 +9,7 @@ use webauthn_rs::prelude::{
 };
 
 use crate::i18n::{self, t};
-use crate::routes::{get_session, require_approved};
+use crate::routes::{get_session, is_owner, require_approved};
 use crate::{auth, discord_api, templates, AppState, Session};
 
 /// Login ceremony state: either a fully discoverable/usernameless lookup (no hint about who is
@@ -36,13 +36,6 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
         .collect()
-}
-
-async fn is_owner(state: &AppState, session: &Session) -> bool {
-    matches!(
-        db::queries::get_dashboard_admin(&state.pool, session.user_id as i64).await,
-        Ok(Some(a)) if a.is_owner
-    )
 }
 
 // ---------- passkey setup (session required) ----------

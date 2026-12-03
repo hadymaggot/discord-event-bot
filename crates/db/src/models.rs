@@ -120,11 +120,21 @@ pub struct Event {
     pub status: String,
     pub announcement_message_id: Option<i64>,
     pub created_at: DateTime<Utc>,
+    pub icon: Option<String>,
 }
 
 impl Event {
     pub fn recurrence(&self) -> Recurrence {
         Recurrence::parse(&self.recurrence).unwrap_or(Recurrence::None)
+    }
+
+    /// Title prefixed with the event's icon/emoji, if one is set -- used anywhere the title is
+    /// shown to end users (announcements, reminders, the weekly digest).
+    pub fn display_title(&self) -> String {
+        match &self.icon {
+            Some(icon) if !icon.is_empty() => format!("{icon} {}", self.title),
+            _ => self.title.clone(),
+        }
     }
 }
 
@@ -192,6 +202,14 @@ pub struct DashboardAdmin {
     pub discord_refresh_token: Option<String>,
     pub created_at: DateTime<Utc>,
     pub approved_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
+pub struct GuildCollaborator {
+    pub guild_id: i64,
+    pub discord_user_id: i64,
+    pub added_by_discord_user_id: i64,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
