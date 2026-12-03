@@ -2,8 +2,13 @@ use poise::serenity_prelude as serenity;
 use serenity::{
     ComponentInteractionDataKind, CreateActionRow, CreateInteractionResponse,
     CreateInteractionResponseMessage, CreateSelectMenu, CreateSelectMenuKind,
-    CreateSelectMenuOption, Interaction,
+    CreateSelectMenuOption, HttpError, Interaction,
 };
+
+/// Discord API error codes (not HTTP status codes) returned when the bot's role lacks
+/// permission to view the channel or read its message history.
+const DISCORD_ERROR_MISSING_ACCESS: isize = 50001;
+const DISCORD_ERROR_MISSING_PERMISSIONS: isize = 50013;
 
 use crate::{Data, Error};
 
@@ -99,7 +104,11 @@ pub async fn handle_event(
 
     let content = match channel_id.message(&ctx.http, message_id).await {
         Ok(message) if !message.content.trim().is_empty() => {
-            match data.translator.translate(&message.content, &lang_code).await {
+            match data
+                .translator
+                .translate(&message.content, &lang_code)
+                .await
+            {
                 Ok(translated) => format!(
                     "**Translation ({}):**\n{translated}",
                     language_name(&lang_code)
@@ -111,6 +120,18 @@ pub async fn handle_event(
             }
         }
         Ok(_) => "This message has no text to translate.".to_string(),
+        Err(serenity::Error::Http(HttpError::UnsuccessfulRequest(resp)))
+            if resp.error.code == DISCORD_ERROR_MISSING_ACCESS
+                || resp.error.code == DISCORD_ERROR_MISSING_PERMISSIONS =>
+        {
+            tracing::warn!(
+                "missing permission to fetch message {message_id} for translation: {:?}",
+                resp.error
+            );
+            "The bot doesn't have permission to read this channel's message history. \
+             Ask a server admin to grant 'View Channel' and 'Read Message History' to the bot's role."
+                .to_string()
+        }
         Err(err) => {
             tracing::warn!("failed to fetch message {message_id} for translation: {err:?}");
             "Original message not found (it may have been deleted).".to_string()
