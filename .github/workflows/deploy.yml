@@ -1,13 +1,19 @@
 name: Deploy
 
+# Manual-only fallback. Production deploys are driven by a cron job on the
+# Wahana server itself (~/discord-event-bot-autodeploy.sh, every 5 minutes),
+# not by this workflow, so deploys keep working even if GitHub Actions is
+# ever unavailable for this account. This workflow is kept for occasions
+# that need a deploy triggered from GitHub directly; it must stay
+# workflow_dispatch-only (no `push` trigger) so it never races with the cron
+# job's own git reset/build/up against the same ~/discord-event-bot directory.
+#
 # Runs directly on the Wahana server via a self-hosted runner (see README.md,
 # "CI/CD"), so no SSH secrets are needed: the runner already has local access to
 # docker and to the persistent deploy directory (~/discord-event-bot), which
 # holds the real .env and the named Docker volumes (database, translation models).
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch: {}
 
 jobs:

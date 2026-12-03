@@ -6,7 +6,6 @@
 ![Rust](https://img.shields.io/badge/Rust-stable-orange?style=flat&logo=rust&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat&logo=docker&logoColor=white)
 [![CI](https://img.shields.io/github/actions/workflow/status/hadymaggot/discord-event-bot/ci.yml?branch=main&style=flat&label=CI)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/ci.yml)
-[![Deploy](https://img.shields.io/github/actions/workflow/status/hadymaggot/discord-event-bot/deploy.yml?branch=main&style=flat&label=Deploy)](https://github.com/hadymaggot/discord-event-bot/actions/workflows/deploy.yml)
 [![Sponsor on GitHub](https://img.shields.io/badge/Sponsor_on-GitHub-ea4aaa?style=flat&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/hadymaggot)
 [![Support on Saweria](https://img.shields.io/badge/Support_on-Saweria-faae2b?style=flat&logo=buymeacoffee&logoColor=white)](https://saweria.co/hadymaggot)
 
@@ -217,10 +216,17 @@ discord-event-bot/
 
 - `ci.yml` — `cargo check`, `cargo test`, `cargo fmt --check`, jalan di
   runner self-hosted (bukan GitHub-hosted) hanya saat push ke `main`.
-- `deploy.yml` — jalan di runner self-hosted yang sama, terpasang langsung
-  di server produksi (Wahana), setiap push ke `main`: sinkronisasi source
-  (tanpa menyentuh `.env` maupun volume Docker yang sudah ada), build ulang
-  image, `docker compose up -d`, lalu verifikasi semua container berjalan.
+- **Deploy produksi tidak lagi lewat GitHub Actions.** Server Wahana
+  menjalankan `~/discord-event-bot-autodeploy.sh` lewat cron setiap 5 menit:
+  cek commit baru di `origin/main`, kalau ada langsung `git reset --hard`,
+  `docker compose build`, `docker compose up -d`, lalu verifikasi semua
+  container sehat (log di `~/discord-event-bot-deploy.log` di server). Ini
+  sengaja dipisah dari GitHub Actions supaya deploy tetap jalan meskipun
+  akses Actions ke akun ini sewaktu-waktu terganggu.
+- `deploy.yml` masih ada sebagai jalur manual (`workflow_dispatch` saja,
+  tanpa trigger `push`) untuk kasus yang perlu deploy dipicu langsung dari
+  GitHub — tidak dijalankan otomatis lagi, supaya tidak balapan dengan cron
+  di atas.
 
 Detail lebih lanjut ada di [docs/deployment.md](docs/deployment.md).
 
@@ -452,10 +458,18 @@ discord-event-bot/
 
 - `ci.yml` — `cargo check`, `cargo test`, `cargo fmt --check`, running on
   the self-hosted runner (not GitHub-hosted) only on push to `main`.
-- `deploy.yml` — runs on the same self-hosted runner, installed directly on
-  the production (Wahana) server, on every push to `main`: syncs the source
-  (without touching `.env` or the existing Docker volumes), rebuilds
-  images, `docker compose up -d`, then verifies every container is running.
+- **Production deploys no longer go through GitHub Actions.** The Wahana
+  server runs `~/discord-event-bot-autodeploy.sh` via cron every 5 minutes:
+  it checks `origin/main` for new commits and, if any are found, runs
+  `git reset --hard`, `docker compose build`, `docker compose up -d`, then
+  verifies every container is healthy (logged to
+  `~/discord-event-bot-deploy.log` on the server). This is deliberately
+  decoupled from GitHub Actions so deploys keep working even if Actions
+  access for this account is ever disrupted.
+- `deploy.yml` still exists as a manual fallback (`workflow_dispatch` only,
+  no `push` trigger) for cases that need a deploy triggered directly from
+  GitHub — it no longer runs automatically, to avoid racing with the cron
+  job above.
 
 See [docs/deployment.md](docs/deployment.md) for details.
 

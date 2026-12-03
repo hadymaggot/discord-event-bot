@@ -33,16 +33,55 @@ Tidak ada konfigurasi tambahan di sisi `cloudflared` yang perlu dilakukan
 untuk deploy ulang; cukup pastikan port `8099` di `docker-compose.yml`
 tidak berubah.
 
-Direktori deploy persisten di server: `~/discord-event-bot/`. Direktori
-ini menyimpan `.env` produksi yang sebenarnya (tidak pernah ikut di-sync
-dari git) dan volume Docker bernama (`postgres-data`, model
-LibreTranslate) yang tidak boleh hilang saat redeploy.
+Direktori deploy persisten di server: `~/discord-event-bot/`. Sejak
+2026-12-03 direktori ini adalah **git clone asli** dari repo ini di branch
+`main` (sebelumnya hasil `rsync` dari checkout GitHub Actions tanpa
+`.git`). Direktori ini menyimpan `.env` produksi yang sebenarnya (tidak
+pernah tersentuh `git reset --hard` karena tidak di-track git — lihat
+`.gitignore`) dan volume Docker bernama (`discord-event-bot_postgres-data`,
+`discord-event-bot_libretranslate-models`) yang tidak boleh hilang saat
+redeploy. Nama volume ini diturunkan dari basename direktori
+(`discord-event-bot`), jadi jangan pernah mengganti nama direktori ini
+tanpa migrasi volume manual.
+
+## Deploy produksi: cron, bukan GitHub Actions
+
+Akun GitHub yang dipakai untuk repo ini sedang billing-locked, yang
+memblokir runner **GitHub-hosted** (`ubuntu-latest`) tapi tidak memblokir
+runner **self-hosted**. Supaya deploy produksi tidak bergantung sama
+sekali pada ketersediaan GitHub Actions untuk akun ini, mekanisme deploy
+utama dipindah ke cron langsung di server Wahana:
+
+- **Script**: `~/discord-event-bot-autodeploy.sh` (di luar direktori repo,
+  supaya tidak ikut ter-reset oleh `git reset --hard` yang dijalankannya
+  sendiri).
+- **Cron**: `*/5 * * * * /home/saptohadi/discord-event-bot-autodeploy.sh`
+  (lihat `crontab -l` di server).
+- **Logika**: `git fetch origin main` lalu bandingkan `HEAD` lokal dengan
+  `origin/main`. Kalau sama, keluar tanpa melakukan apa pun (no-op, cepat).
+  Kalau beda: `git reset --hard origin/main` (tidak pernah `git clean`,
+  supaya `.env` yang untracked tidak ikut terhapus), `docker compose
+  build`, `docker compose up -d`, lalu verifikasi tidak ada container
+  berstatus `restarting`/`exited`.
+- **Lock**: `flock -n` pada `/tmp/discord-event-bot-deploy.lock` mencegah
+  dua proses deploy jalan bersamaan kalau build sebelumnya belum selesai
+  dalam 5 menit.
+- **Log**: `~/discord-event-bot-deploy.log` di server (dipangkas otomatis
+  ke 2000 baris terakhir supaya tidak membengkak tanpa batas).
+
+Script ini sengaja terpisah dari sistem `autopull.sh`/`autobuild.sh`
+generik yang sudah ada di crontab server (dipakai proyek lain di bawah
+`/www/wwwroot`) karena skrip generik itu memakai `git clean -fd`, yang
+akan ikut menghapus `.env` di direktori ini.
 
 ## CI/CD (GitHub Actions)
 
-### `ci.yml` — GitHub-hosted runner
+### `ci.yml` — self-hosted runner
 
-Jalan di `ubuntu-latest` pada setiap push/PR ke `main`:
+Jalan di runner self-hosted (label `discord-event-bot`), **hanya** saat
+push ke `main` (bukan `pull_request`, karena merge ke `main` sudah
+dibatasi ke commit milik pemilik repo lewat worker auto-merge — jalankan
+job yang dipicu `pull_request` di runner ini tidak aman):
 
 ```bash
 cargo check --workspace --all-targets
@@ -53,26 +92,15 @@ cargo fmt --all -- --check
 Tidak menyentuh server produksi; hanya memverifikasi kode kompilasi, lulus
 test, dan terformat konsisten.
 
-### `deploy.yml` — self-hosted runner
+### `deploy.yml` — fallback manual (`workflow_dispatch` saja)
 
-Jalan di runner self-hosted yang terpasang langsung di server Wahana
-(label `discord-event-bot`), dipicu setiap push ke `main`:
-
-1. **Sync source** — `rsync -a --delete` dari checkout GitHub Actions ke
-   `~/discord-event-bot/`, mengecualikan `.git`, `.env`, dan `.github`.
-   `--delete` menghapus file yang sudah tidak ada di git, tapi **tidak
-   pernah** menyentuh `.env` (dikecualikan secara eksplisit) atau volume
-   Docker bernama (tidak termasuk file dalam checkout git sama sekali).
-2. **Build images** — `docker compose build` di `~/discord-event-bot/`.
-3. **Deploy** — `docker compose up -d`.
-4. **Verify** — `docker compose ps`; job **gagal** (`exit 1`) kalau ada
-   container berstatus `restarting`/`exited` setelah deploy, sekaligus
-   mencetak `docker compose logs --tail 50` untuk debugging cepat lewat
-   tab Actions di GitHub, tanpa perlu SSH manual.
-
-Karena runner berjalan langsung di server produksi, pipeline ini **tidak
-membutuhkan secret SSH** — runner sudah punya akses lokal ke Docker dan
-ke direktori deploy.
+Sejak deploy utama dipindah ke cron di atas, workflow ini **tidak lagi
+jalan otomatis saat push** — trigger `push` sengaja dihapus supaya tidak
+balapan dengan cron job yang menyentuh direktori `~/discord-event-bot`
+yang sama. Workflow ini masih bisa dipicu manual (tab **Actions** → pilih
+`Deploy` → **Run workflow**) untuk kasus yang perlu deploy dipicu langsung
+dari GitHub; langkah-langkahnya (`rsync` source, `docker compose build`,
+`docker compose up -d`, verifikasi) tidak berubah.
 
 ### Memasang runner self-hosted baru
 

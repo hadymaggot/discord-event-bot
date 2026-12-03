@@ -43,7 +43,7 @@ pada setiap push ke `main`.
 | `crates/bot` | Proses gateway Discord (`serenity`/`poise`): slash command, handler tombol RSVP, scheduler background. |
 | `crates/web` | Dashboard Axum: routing, OAuth2, template HTML (`templates.rs`), i18n EN/ID (`i18n.rs`). |
 | `docs/` | Dokumen tambahan (arsitektur, deployment, troubleshooting). |
-| `.github/workflows/` | `ci.yml` dan `deploy.yml`, keduanya di runner self-hosted. |
+| `.github/workflows/` | `ci.yml` (self-hosted, push ke `main`) dan `deploy.yml` (fallback manual, `workflow_dispatch` saja -- deploy produksi lewat cron di server, lihat docs/deployment.md). |
 
 ### Menambahkan perubahan
 
@@ -118,7 +118,7 @@ runs on every push to `main`.
 | `crates/bot` | Discord gateway process (`serenity`/`poise`): slash commands, RSVP button handler, background scheduler. |
 | `crates/web` | Axum dashboard: routing, OAuth2, HTML templates (`templates.rs`), EN/ID i18n (`i18n.rs`). |
 | `docs/` | Additional documentation (architecture, deployment, troubleshooting). |
-| `.github/workflows/` | `ci.yml` and `deploy.yml`, both on the self-hosted runner. |
+| `.github/workflows/` | `ci.yml` (self-hosted, on push to `main`) and `deploy.yml` (manual fallback, `workflow_dispatch` only -- production deploys run via cron on the server, see docs/deployment.md). |
 
 ### Making changes
 
