@@ -103,7 +103,10 @@ pub fn build_reminder_embed(
     } else if offset_minutes < 60 {
         ("⏰", format!("Reminder: {offset_minutes} minutes left"))
     } else if offset_minutes < 1440 {
-        ("⏰", format!("Reminder: {} hours left", offset_minutes / 60))
+        (
+            "⏰",
+            format!("Reminder: {} hours left", offset_minutes / 60),
+        )
     } else {
         (
             "📅",

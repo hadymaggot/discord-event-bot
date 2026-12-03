@@ -113,7 +113,11 @@ pub async fn finish_registration(
         .await
         .remove(&session_token)
     else {
-        return (StatusCode::BAD_REQUEST, "registration ceremony expired, try again").into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            "registration ceremony expired, try again",
+        )
+            .into_response();
     };
 
     let passkey = match state
@@ -285,7 +289,10 @@ pub async fn finish_login(
         .await
         .remove(&body.ceremony_id)
     else {
-        return login_error(StatusCode::BAD_REQUEST, "authentication ceremony expired, try again");
+        return login_error(
+            StatusCode::BAD_REQUEST,
+            "authentication ceremony expired, try again",
+        );
     };
 
     // Both branches resolve to (discord_user_id, the finish-authentication result) -- each
