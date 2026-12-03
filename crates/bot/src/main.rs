@@ -53,9 +53,12 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
-    // Minimal intents per the least-privilege principle: this bot only needs guild
-    // membership (for slash commands) and never needs to read members' message content.
-    let intents = GatewayIntents::GUILDS;
+    // GUILDS covers slash commands. MESSAGE_CONTENT is required by the "Translate" context
+    // menu command: without it, Discord blanks out `content`/`embeds` on any message object
+    // the bot fetches or receives that it isn't mentioned in -- this is a privileged intent
+    // that must also be turned on in the Discord Developer Portal (Bot > Privileged Gateway
+    // Intents > Message Content Intent), code alone is not enough.
+    let intents = GatewayIntents::GUILDS | GatewayIntents::MESSAGE_CONTENT;
 
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {

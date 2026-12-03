@@ -79,7 +79,11 @@ docker compose up --build
 
 1. Buka [Discord Developer Portal](https://discord.com/developers/applications) → **New Application**.
 2. Tab **Bot**: klik **Reset Token** untuk mendapat `DISCORD_BOT_TOKEN`, lalu
-   aktifkan **Public Bot** (supaya bisa di-invite ke server lain).
+   aktifkan **Public Bot** (supaya bisa di-invite ke server lain) dan,
+   di bagian **Privileged Gateway Intents**, aktifkan **Message Content
+   Intent** (dibutuhkan command **Translate** untuk membaca isi pesan orang
+   lain -- tanpa ini Discord selalu mengosongkan `content`/`embeds` pesan
+   yang bot fetch).
 3. Tab **OAuth2 > General**: catat `DISCORD_CLIENT_ID` dan `DISCORD_CLIENT_SECRET`.
 4. Tab **OAuth2 > Redirects**: tambahkan redirect URI dashboard, misalnya
    `https://<hostname-cloudflare-tunnel-anda>/callback` (sesuaikan dengan
@@ -245,8 +249,10 @@ tidak diterjemahkan ulang.
   dari jarak jauh oleh siapa pun.
 - **Cookie sesi aman**: `HttpOnly`, `SameSite=Lax` (mitigasi CSRF dasar),
   dan `Secure` di produksi (`COOKIE_SECURE=true`, default).
-- **Prinsip least privilege**: bot hanya meminta Gateway Intent `GUILDS`,
-  tidak membaca isi pesan member sama sekali.
+- **Prinsip least privilege**: bot hanya meminta Gateway Intent `GUILDS` +
+  `MESSAGE_CONTENT` (yang terakhir khusus untuk command **Translate**, dan
+  cuma berlaku saat member sendiri yang memicunya lewat klik kanan pesan --
+  bot tidak pernah membaca histori pesan secara pasif di latar belakang).
 - **Rahasia tidak masuk repo**: token/secret hanya lewat `.env`
   (sudah di-`.gitignore`); `.env.example` cuma berisi placeholder.
 - **Database tidak ter-expose**: service `postgres` tidak punya port
@@ -395,7 +401,11 @@ docker compose up --build
 
 1. Open the [Discord Developer Portal](https://discord.com/developers/applications) → **New Application**.
 2. **Bot** tab: click **Reset Token** to get `DISCORD_BOT_TOKEN`, then
-   enable **Public Bot** (so it can be invited to other servers).
+   enable **Public Bot** (so it can be invited to other servers) and, under
+   **Privileged Gateway Intents**, enable **Message Content Intent** (needed
+   by the **Translate** command to read other members' message content --
+   without it Discord always blanks out the `content`/`embeds` of any
+   message the bot fetches).
 3. **OAuth2 > General** tab: note `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`.
 4. **OAuth2 > Redirects** tab: add the dashboard's redirect URI, e.g.
    `https://<your-cloudflare-tunnel-hostname>/callback` (must match
@@ -537,8 +547,10 @@ cached in the database to avoid re-translating.
   granted remotely by anyone else.
 - **Secure session cookies**: `HttpOnly`, `SameSite=Lax` (basic CSRF
   mitigation), and `Secure` in production (`COOKIE_SECURE=true`, default).
-- **Least privilege**: the bot only requests the `GUILDS` Gateway Intent,
-  never reading member message content at all.
+- **Least privilege**: the bot only requests the `GUILDS` + `MESSAGE_CONTENT`
+  Gateway Intents (the latter solely for the **Translate** command, and only
+  ever on a message a member themselves right-clicks -- the bot never reads
+  message history passively in the background).
 - **No secrets in the repo**: tokens/secrets only go through `.env`
   (already `.gitignore`d); `.env.example` only has placeholders.
 - **Database not exposed**: the `postgres` service has no port published to
