@@ -118,6 +118,37 @@ fn format_toolbar(lang: Lang, target_id: &str, include_lists: bool) -> String {
     )
 }
 
+/// Common IANA timezone names offered as a browser-native `<datalist>` dropdown next to the
+/// timezone field, so most users can pick instead of typing the exact IANA name -- the field
+/// stays a free-text input so any other valid IANA name still works.
+const COMMON_TIMEZONES: &[&str] = &[
+    "Asia/Jakarta",
+    "Asia/Makassar",
+    "Asia/Jayapura",
+    "Asia/Singapore",
+    "Asia/Kuala_Lumpur",
+    "Asia/Bangkok",
+    "Asia/Manila",
+    "Asia/Tokyo",
+    "Asia/Seoul",
+    "Asia/Shanghai",
+    "Asia/Hong_Kong",
+    "Asia/Kolkata",
+    "Asia/Dubai",
+    "Europe/London",
+    "Europe/Paris",
+    "Europe/Berlin",
+    "Europe/Moscow",
+    "America/New_York",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "America/Sao_Paulo",
+    "Australia/Sydney",
+    "Pacific/Auckland",
+    "UTC",
+];
+
 /// A curated set of emoji shown as quick-pick buttons next to the event icon field, so most
 /// users never have to type or copy-paste an emoji by hand (the text input stays editable for
 /// anyone who wants a different one).
@@ -260,6 +291,11 @@ fn recurrence_rule_field(lang: Lang) -> String {
         .map(|d| format!(r#"<option value="{d}">{d}</option>"#))
         .collect();
 
+    let freq_none = t(
+        lang,
+        "Does not repeat (one-time)",
+        "Tidak berulang (sekali tayang)",
+    );
     let freq_daily = t(lang, "Daily", "Harian");
     let freq_weekly = t(lang, "Weekly", "Mingguan");
     let freq_monthly = t(lang, "Monthly", "Bulanan");
@@ -276,8 +312,9 @@ fn recurrence_rule_field(lang: Lang) -> String {
 <input type="hidden" id="recurrence_rules-hidden" name="recurrence_rules">
 <div class="badge-add-row">
 <select id="recurrence_rules-freq" onchange="toggleRecurrenceFields()">
+<option value="none" selected>{freq_none}</option>
 <option value="daily">{freq_daily}</option>
-<option value="weekly" selected>{freq_weekly}</option>
+<option value="weekly">{freq_weekly}</option>
 <option value="monthly">{freq_monthly}</option>
 </select>
 <select id="recurrence_rules-weekday">
@@ -287,7 +324,7 @@ fn recurrence_rule_field(lang: Lang) -> String {
 {day_options}
 </select>
 <input type="time" id="recurrence_rules-time" value="09:00">
-<button type="button" onclick="addRecurrenceRule()">{add_label}</button>
+<button type="button" id="recurrence_rules-add-btn" onclick="addRecurrenceRule()">{add_label}</button>
 </div>
 </div>
 <script>initRecurrenceRules([], {labels_json});</script>"#,
@@ -683,6 +720,9 @@ function toggleRecurrenceFields() {{
   var freq = document.getElementById('recurrence_rules-freq').value;
   document.getElementById('recurrence_rules-weekday').style.display = freq === 'weekly' ? '' : 'none';
   document.getElementById('recurrence_rules-day').style.display = freq === 'monthly' ? '' : 'none';
+  var showTime = freq !== 'none';
+  document.getElementById('recurrence_rules-time').style.display = showTime ? '' : 'none';
+  document.getElementById('recurrence_rules-add-btn').style.display = showTime ? '' : 'none';
 }}
 function recurrenceRuleLabel(rule) {{
   var h = String(Math.floor(rule.time_minutes / 60)).padStart(2, '0');
@@ -709,6 +749,7 @@ function renderRecurrenceRules() {{
 }}
 function addRecurrenceRule() {{
   var freq = document.getElementById('recurrence_rules-freq').value;
+  if (freq === 'none') return;
   var timeVal = document.getElementById('recurrence_rules-time').value;
   if (!timeVal) return;
   var parts = timeVal.split(':');
@@ -1143,6 +1184,10 @@ pub fn page_guild(
     let timezone = config
         .map(|c| c.timezone.clone())
         .unwrap_or_else(|| "Asia/Jakarta".to_string());
+    let timezone_options: String = COMMON_TIMEZONES
+        .iter()
+        .map(|tz| format!(r#"<option value="{tz}">"#))
+        .collect();
     let reminder_minutes: Vec<i32> = config
         .map(|c| c.default_reminder_minutes.clone())
         .unwrap_or_else(|| db::time::DEFAULT_REMINDER_MINUTES.to_vec());
@@ -1293,7 +1338,8 @@ pub fn page_guild(
 </div>
 <div class="field">
 <label>{timezone_label}</label>
-<input type="text" name="timezone" value="{timezone_esc}" required>
+<input type="text" name="timezone" value="{timezone_esc}" list="timezone-options" required>
+<datalist id="timezone-options">{timezone_options}</datalist>
 </div>
 <div class="field field-wide">
 <label>{reminders_label}</label>
