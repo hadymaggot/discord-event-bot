@@ -10,7 +10,7 @@ pub async fn translate(ctx: Context<'_>, message: serenity::Message) -> Result<(
     if message.content.trim().is_empty() {
         ctx.send(
             poise::CreateReply::default()
-                .content("Pesan ini tidak punya teks untuk diterjemahkan.")
+                .content("This message has no text to translate.")
                 .ephemeral(true),
         )
         .await?;
@@ -19,7 +19,7 @@ pub async fn translate(ctx: Context<'_>, message: serenity::Message) -> Result<(
 
     ctx.send(
         poise::CreateReply::default()
-            .content("Mau diterjemahkan ke bahasa apa?")
+            .content("Translate to which language?")
             .components(vec![translate_ui::build_language_select(
                 message.channel_id,
                 message.id,

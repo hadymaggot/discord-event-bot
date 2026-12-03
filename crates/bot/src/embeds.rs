@@ -9,13 +9,13 @@ pub fn rsvp_custom_id(event_id: Uuid, status: &str) -> String {
 pub fn build_rsvp_buttons(event_id: Uuid) -> CreateActionRow {
     CreateActionRow::Buttons(vec![
         CreateButton::new(rsvp_custom_id(event_id, "yes"))
-            .label("Hadir")
+            .label("Attending")
             .style(ButtonStyle::Success),
         CreateButton::new(rsvp_custom_id(event_id, "maybe"))
-            .label("Mungkin")
+            .label("Maybe")
             .style(ButtonStyle::Secondary),
         CreateButton::new(rsvp_custom_id(event_id, "no"))
-            .label("Tidak Hadir")
+            .label("Not Attending")
             .style(ButtonStyle::Danger),
     ])
 }
@@ -23,11 +23,11 @@ pub fn build_rsvp_buttons(event_id: Uuid) -> CreateActionRow {
 fn rsvp_summary(counts: &RsvpCounts, max_participants: Option<i32>) -> String {
     match max_participants {
         Some(max) => format!(
-            "Hadir: {}/{max}  •  Mungkin: {}  •  Tidak Hadir: {}",
+            "Attending: {}/{max}  •  Maybe: {}  •  Not Attending: {}",
             counts.yes, counts.maybe, counts.no
         ),
         None => format!(
-            "Hadir: {}  •  Mungkin: {}  •  Tidak Hadir: {}",
+            "Attending: {}  •  Maybe: {}  •  Not Attending: {}",
             counts.yes, counts.maybe, counts.no
         ),
     }
@@ -39,13 +39,13 @@ pub fn build_announcement_embed(event: &Event, counts: &RsvpCounts) -> CreateEmb
     let mut embed = CreateEmbed::new()
         .title(event.display_title())
         .description(&event.description)
-        .field("Waktu Mulai", format!("<t:{unix}:F> (<t:{unix}:R>)"), false)
+        .field("Start Time", format!("<t:{unix}:F> (<t:{unix}:R>)"), false)
         .field("RSVP", rsvp_summary(counts, event.max_participants), false)
         .colour(Colour::BLURPLE);
 
     if event.recurrence() != db::models::Recurrence::None {
         embed = embed.footer(serenity::all::CreateEmbedFooter::new(format!(
-            "Event berulang: {}",
+            "Recurring event: {}",
             event.recurrence
         )));
     }
@@ -99,15 +99,15 @@ pub fn build_reminder_embed(
     translations: &[(String, String, String)],
 ) -> CreateEmbed {
     let (emoji, heading) = if offset_minutes <= 0 {
-        ("🚀", "Event dimulai sekarang!".to_string())
+        ("🚀", "Event starting now!".to_string())
     } else if offset_minutes < 60 {
-        ("⏰", format!("Pengingat: {offset_minutes} menit lagi"))
+        ("⏰", format!("Reminder: {offset_minutes} minutes left"))
     } else if offset_minutes < 1440 {
-        ("⏰", format!("Pengingat: {} jam lagi", offset_minutes / 60))
+        ("⏰", format!("Reminder: {} hours left", offset_minutes / 60))
     } else {
         (
             "📅",
-            format!("Pengingat: {} hari lagi", offset_minutes / 1440),
+            format!("Reminder: {} days left", offset_minutes / 1440),
         )
     };
     let icon_prefix = icon.map(|i| format!("{i} ")).unwrap_or_default();
@@ -116,7 +116,7 @@ pub fn build_reminder_embed(
         .title(format!("{emoji} {heading}"))
         .description(format!("### {icon_prefix}{title}\n{description}"))
         .field(
-            "🕒 Waktu Mulai",
+            "🕒 Start Time",
             format!("<t:{start_time_unix}:F> (<t:{start_time_unix}:R>)"),
             false,
         )
@@ -125,7 +125,7 @@ pub fn build_reminder_embed(
     for (lang_code, translated_title, translated_description) in translations {
         embed = embed.field(
             format!(
-                "{} Terjemahan ({})",
+                "{} Translation ({})",
                 language_flag(lang_code),
                 lang_code.to_ascii_uppercase()
             ),

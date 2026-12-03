@@ -59,25 +59,25 @@ async fn autocomplete_timezone(
 )]
 pub async fn event_setup(
     ctx: Context<'_>,
-    #[description = "Channel untuk pengumuman & pengingat event"]
+    #[description = "Channel for event announcements & reminders"]
     announce_channel: serenity::Channel,
-    #[description = "Role yang di-mention saat ada event baru (opsional)"] mention_role: Option<
+    #[description = "Role to mention when a new event is created (optional)"] mention_role: Option<
         serenity::Role,
     >,
-    #[description = "Timezone, contoh: Asia/Jakarta"]
+    #[description = "Timezone, e.g. Asia/Jakarta"]
     #[autocomplete = "autocomplete_timezone"]
     timezone: Option<String>,
-    #[description = "Reminder default dalam menit, pisah koma. Contoh: 1440,60,10,0"]
+    #[description = "Default reminders in minutes, comma-separated. Example: 1440,60,10,0"]
     reminders: Option<String>,
 ) -> Result<(), Error> {
     let guild_id = ctx
         .guild_id()
-        .ok_or("Command ini hanya bisa dipakai di dalam server")?;
+        .ok_or("This command can only be used inside a server")?;
 
     let timezone = timezone.unwrap_or_else(|| ctx.data().default_timezone.clone());
     if !db::time::is_valid_timezone(&timezone) {
         ctx.say(format!(
-            "Timezone `{timezone}` tidak dikenali. Gunakan nama IANA, contoh: Asia/Jakarta."
+            "Timezone `{timezone}` is not recognized. Use an IANA name, e.g. Asia/Jakarta."
         ))
         .await?;
         return Ok(());
@@ -87,7 +87,7 @@ pub async fn event_setup(
         Some(raw) => match db::time::parse_reminder_minutes(&raw) {
             Some(values) => values,
             None => {
-                ctx.say("Format reminder tidak valid. Contoh: 1440,60,10,0")
+                ctx.say("Invalid reminder format. Example: 1440,60,10,0")
                     .await?;
                 return Ok(());
             }
@@ -107,7 +107,7 @@ pub async fn event_setup(
     .await?;
 
     ctx.say(format!(
-        "Pengaturan event server ini disimpan.\nChannel pengumuman: <#{}>\nTimezone: `{timezone}`\nReminder default (menit): {:?}",
+        "This server's event settings have been saved.\nAnnouncement channel: <#{}>\nTimezone: `{timezone}`\nDefault reminders (minutes): {:?}",
         announce_channel.id(),
         reminder_minutes
     ))

@@ -5,13 +5,13 @@ use crate::{Context, Error};
 pub async fn event_list(ctx: Context<'_>) -> Result<(), Error> {
     let guild_id = ctx
         .guild_id()
-        .ok_or("Command ini hanya bisa dipakai di dalam server")?;
+        .ok_or("This command can only be used inside a server")?;
 
     let events =
         db::queries::list_events_for_guild(&ctx.data().pool, guild_id.get() as i64).await?;
 
     if events.is_empty() {
-        ctx.say("Belum ada event terjadwal di server ini. Pakai `/event-add` untuk membuat satu.")
+        ctx.say("No events scheduled in this server yet. Use `/event-add` to create one.")
             .await?;
         return Ok(());
     }
@@ -26,7 +26,7 @@ pub async fn event_list(ctx: Context<'_>) -> Result<(), Error> {
     }
 
     ctx.say(format!(
-        "**Event terjadwal:**\n{}\n\nGunakan `/event-delete` dengan ID di atas untuk membatalkan event.",
+        "**Scheduled events:**\n{}\n\nUse `/event-delete` with the ID above to cancel an event.",
         lines.join("\n")
     ))
     .await?;

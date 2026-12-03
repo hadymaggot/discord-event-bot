@@ -113,7 +113,7 @@ pub async fn finish_registration(
         .await
         .remove(&session_token)
     else {
-        return (StatusCode::BAD_REQUEST, "ceremony kadaluarsa, coba lagi").into_response();
+        return (StatusCode::BAD_REQUEST, "registration ceremony expired, try again").into_response();
     };
 
     let passkey = match state
@@ -123,7 +123,7 @@ pub async fn finish_registration(
         Ok(pk) => pk,
         Err(err) => {
             tracing::error!("failed to finish passkey registration: {err:?}");
-            return (StatusCode::BAD_REQUEST, "gagal mendaftarkan passkey").into_response();
+            return (StatusCode::BAD_REQUEST, "failed to register passkey").into_response();
         }
     };
 
@@ -285,7 +285,7 @@ pub async fn finish_login(
         .await
         .remove(&body.ceremony_id)
     else {
-        return login_error(StatusCode::BAD_REQUEST, "ceremony kadaluarsa, coba lagi");
+        return login_error(StatusCode::BAD_REQUEST, "authentication ceremony expired, try again");
     };
 
     // Both branches resolve to (discord_user_id, the finish-authentication result) -- each
@@ -302,7 +302,7 @@ pub async fn finish_login(
                 Ok(v) => v,
                 Err(err) => {
                     tracing::warn!("failed to identify discoverable credential: {err:?}");
-                    return login_error(StatusCode::UNAUTHORIZED, "passkey tidak dikenali");
+                    return login_error(StatusCode::UNAUTHORIZED, "passkey not recognized");
                 }
             };
             let discord_user_id = auth::discord_id_from_uuid(user_uuid) as i64;
@@ -336,13 +336,13 @@ pub async fn finish_login(
         Ok(r) => r,
         Err(err) => {
             tracing::warn!("failed to finish passkey authentication: {err:?}");
-            return login_error(StatusCode::UNAUTHORIZED, "verifikasi passkey gagal");
+            return login_error(StatusCode::UNAUTHORIZED, "passkey verification failed");
         }
     };
 
     let admin = match db::queries::get_dashboard_admin(&state.pool, discord_user_id).await {
         Ok(Some(a)) if a.approved => a,
-        _ => return login_error(StatusCode::FORBIDDEN, "akun belum disetujui"),
+        _ => return login_error(StatusCode::FORBIDDEN, "account not approved yet"),
     };
 
     let creds = db::queries::list_webauthn_credentials_for_user(&state.pool, discord_user_id)
@@ -370,7 +370,7 @@ pub async fn finish_login(
     let Some(refresh_token) = admin.discord_refresh_token.clone() else {
         return login_error(
             StatusCode::CONFLICT,
-            "sesi Discord kedaluwarsa, silakan masuk ulang lewat Discord",
+            "Discord session expired, please sign in with Discord again",
         );
     };
 
@@ -387,7 +387,7 @@ pub async fn finish_login(
             tracing::error!("failed to refresh discord access token: {err:?}");
             return login_error(
                 StatusCode::CONFLICT,
-                "sesi Discord kedaluwarsa, silakan masuk ulang lewat Discord",
+                "Discord session expired, please sign in with Discord again",
             );
         }
     };
@@ -475,7 +475,7 @@ pub async fn approve_admin(
     let web_base_url = state.config.web_base_url.clone();
     tokio::spawn(async move {
         let content = format!(
-            "Akses dashboard kamu sudah disetujui. Masuk di {web_base_url} dan siapkan passkey supaya tidak perlu login lewat Discord lagi."
+            "Your dashboard access has been approved. Sign in at {web_base_url} and set up a passkey so you won't need to log in via Discord again."
         );
         if let Err(err) =
             discord_api::send_dm(&http, &bot_token, discord_user_id as u64, &content).await

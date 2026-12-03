@@ -11,14 +11,14 @@ use crate::{Context, Error};
 )]
 pub async fn event_delete(
     ctx: Context<'_>,
-    #[description = "ID event, lihat hasil /event-list"] event_id: String,
+    #[description = "Event ID, see /event-list"] event_id: String,
 ) -> Result<(), Error> {
     let guild_id = ctx
         .guild_id()
-        .ok_or("Command ini hanya bisa dipakai di dalam server")?;
+        .ok_or("This command can only be used inside a server")?;
 
     let Ok(event_id) = Uuid::parse_str(event_id.trim()) else {
-        ctx.say("ID event tidak valid. Salin persis dari hasil `/event-list`.")
+        ctx.say("Invalid event ID. Copy it exactly from `/event-list`.")
             .await?;
         return Ok(());
     };
@@ -27,10 +27,10 @@ pub async fn event_delete(
         db::queries::cancel_event(&ctx.data().pool, guild_id.get() as i64, event_id).await?;
 
     if affected == 0 {
-        ctx.say("Event tidak ditemukan, atau bukan milik server ini.")
+        ctx.say("Event not found, or it doesn't belong to this server.")
             .await?;
     } else {
-        ctx.say("Event dibatalkan.").await?;
+        ctx.say("Event cancelled.").await?;
     }
 
     Ok(())

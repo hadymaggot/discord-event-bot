@@ -55,7 +55,7 @@ pub fn build_language_select(
         .collect();
     CreateActionRow::SelectMenu(
         CreateSelectMenu::new(custom_id, CreateSelectMenuKind::String { options })
-            .placeholder("Pilih bahasa tujuan..."),
+            .placeholder("Pick a target language..."),
     )
 }
 
@@ -101,19 +101,19 @@ pub async fn handle_event(
         Ok(message) if !message.content.trim().is_empty() => {
             match data.translator.translate(&message.content, &lang_code).await {
                 Ok(translated) => format!(
-                    "**Terjemahan ({}):**\n{translated}",
+                    "**Translation ({}):**\n{translated}",
                     language_name(&lang_code)
                 ),
                 Err(err) => {
                     tracing::warn!("failed to translate message {message_id}: {err:?}");
-                    "Gagal menerjemahkan pesan ini, coba lagi.".to_string()
+                    "Failed to translate this message, try again.".to_string()
                 }
             }
         }
-        Ok(_) => "Pesan ini tidak punya teks untuk diterjemahkan.".to_string(),
+        Ok(_) => "This message has no text to translate.".to_string(),
         Err(err) => {
             tracing::warn!("failed to fetch message {message_id} for translation: {err:?}");
-            "Pesan aslinya tidak ditemukan (mungkin sudah dihapus).".to_string()
+            "Original message not found (it may have been deleted).".to_string()
         }
     };
 

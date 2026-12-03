@@ -7,13 +7,13 @@ use crate::{embeds, Context, Error};
 /// removes the most common typo source in `/event-add`.
 #[derive(Debug, poise::ChoiceParameter)]
 pub enum RecurrenceChoice {
-    #[name = "Tidak berulang"]
+    #[name = "Does not repeat"]
     None,
-    #[name = "Harian"]
+    #[name = "Daily"]
     Daily,
-    #[name = "Mingguan"]
+    #[name = "Weekly"]
     Weekly,
-    #[name = "Bulanan"]
+    #[name = "Monthly"]
     Monthly,
 }
 
@@ -66,26 +66,26 @@ async fn autocomplete_start_time(
 #[poise::command(slash_command, guild_only, rename = "event-add")]
 pub async fn event_add(
     ctx: Context<'_>,
-    #[description = "Judul event"] title: String,
-    #[description = "Deskripsi event"] description: String,
-    #[description = "Waktu mulai, format: YYYY-MM-DD HH:MM (sesuai timezone server)"]
+    #[description = "Event title"] title: String,
+    #[description = "Event description"] description: String,
+    #[description = "Start time, format: YYYY-MM-DD HH:MM (server timezone)"]
     #[autocomplete = "autocomplete_start_time"]
     start_time: String,
-    #[description = "Berulang (default: Tidak berulang)"] recurrence: Option<RecurrenceChoice>,
-    #[description = "Maksimal peserta (opsional)"] max_participants: Option<i64>,
-    #[description = "Emoji/ikon event (opsional), contoh: ⭐"] icon: Option<String>,
+    #[description = "Repeats (default: Does not repeat)"] recurrence: Option<RecurrenceChoice>,
+    #[description = "Max participants (optional)"] max_participants: Option<i64>,
+    #[description = "Event emoji/icon (optional), e.g. ⭐"] icon: Option<String>,
 ) -> Result<(), Error> {
     let guild_id = ctx
         .guild_id()
-        .ok_or("Command ini hanya bisa dipakai di dalam server")?;
+        .ok_or("This command can only be used inside a server")?;
     let guild_id_i64 = guild_id.get() as i64;
 
     if title.trim().is_empty() || title.chars().count() > 256 {
-        ctx.say("Judul wajib diisi, maksimal 256 karakter.").await?;
+        ctx.say("Title is required, max 256 characters.").await?;
         return Ok(());
     }
     if description.chars().count() > 2000 {
-        ctx.say("Deskripsi terlalu panjang (maksimal 2000 karakter).")
+        ctx.say("Description is too long (max 2000 characters).")
             .await?;
         return Ok(());
     }
@@ -104,8 +104,8 @@ pub async fn event_add(
 
     let Some(start_time_utc) = db::time::local_to_utc(&timezone_str, &start_time) else {
         ctx.say(
-            "Waktu tidak valid. Gunakan format `YYYY-MM-DD HH:MM`, contoh: 2026-12-05 20:00 \
-             (sesuai timezone server dari /event-setup).",
+            "Invalid time. Use the format `YYYY-MM-DD HH:MM`, e.g. 2026-12-05 20:00 \
+             (matching the server timezone from /event-setup).",
         )
         .await?;
         return Ok(());
@@ -157,7 +157,7 @@ pub async fn event_add(
         .await?;
 
     ctx.say(format!(
-        "Event **{title}** dibuat dan diumumkan di <#{announce_channel_id}>."
+        "Event **{title}** created and announced in <#{announce_channel_id}>."
     ))
     .await?;
 

@@ -53,7 +53,7 @@ async fn handle_rsvp_click(
                 CreateInteractionResponse::Message(
                     CreateInteractionResponseMessage::new()
                         .ephemeral(true)
-                        .content("Event tidak ditemukan (mungkin sudah dihapus)."),
+                        .content("Event not found (it may have been deleted)."),
                 ),
             )
             .await?;

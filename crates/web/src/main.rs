@@ -67,36 +67,36 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL wajib diisi di .env");
+    let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL is required in .env");
     let pool = db::connect_and_migrate(&database_url).await?;
 
     let config = Arc::new(AppConfig {
         discord_client_id: std::env::var("DISCORD_CLIENT_ID")
-            .expect("DISCORD_CLIENT_ID wajib diisi"),
+            .expect("DISCORD_CLIENT_ID is required"),
         discord_client_secret: std::env::var("DISCORD_CLIENT_SECRET")
-            .expect("DISCORD_CLIENT_SECRET wajib diisi"),
+            .expect("DISCORD_CLIENT_SECRET is required"),
         discord_bot_token: std::env::var("DISCORD_BOT_TOKEN")
-            .expect("DISCORD_BOT_TOKEN wajib diisi"),
+            .expect("DISCORD_BOT_TOKEN is required"),
         web_base_url: std::env::var("WEB_BASE_URL")
             .unwrap_or_else(|_| "http://localhost:8080".to_string()),
         cookie_secure: std::env::var("COOKIE_SECURE")
             .map(|v| v.trim().eq_ignore_ascii_case("true"))
             .unwrap_or(true),
         owner_discord_id: std::env::var("OWNER_DISCORD_ID")
-            .expect("OWNER_DISCORD_ID wajib diisi")
+            .expect("OWNER_DISCORD_ID is required")
             .parse()
-            .expect("OWNER_DISCORD_ID harus berupa angka"),
+            .expect("OWNER_DISCORD_ID must be a number"),
     });
 
-    let rp_origin = Url::parse(&config.web_base_url).expect("WEB_BASE_URL harus berupa URL valid");
+    let rp_origin = Url::parse(&config.web_base_url).expect("WEB_BASE_URL must be a valid URL");
     let rp_id = std::env::var("WEBAUTHN_RP_ID")
         .unwrap_or_else(|_| rp_origin.host_str().unwrap_or("localhost").to_string());
     let webauthn = Arc::new(
         WebauthnBuilder::new(&rp_id, &rp_origin)
-            .expect("konfigurasi WebAuthn tidak valid")
+            .expect("invalid WebAuthn configuration")
             .rp_name("discord-event-bot")
             .build()
-            .expect("gagal membangun instance WebAuthn"),
+            .expect("failed to build WebAuthn instance"),
     );
 
     let sessions: Arc<RwLock<HashMap<String, Session>>> = Arc::new(RwLock::new(HashMap::new()));

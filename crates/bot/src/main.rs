@@ -29,8 +29,8 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let token = std::env::var("DISCORD_BOT_TOKEN").expect("DISCORD_BOT_TOKEN wajib diisi di .env");
-    let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL wajib diisi di .env");
+    let token = std::env::var("DISCORD_BOT_TOKEN").expect("DISCORD_BOT_TOKEN is required in .env");
+    let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL is required in .env");
     let libretranslate_url = std::env::var("LIBRETRANSLATE_URL")
         .unwrap_or_else(|_| "http://libretranslate:5000".to_string());
     let default_timezone =

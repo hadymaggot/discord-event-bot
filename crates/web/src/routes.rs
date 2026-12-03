@@ -383,7 +383,7 @@ async fn callback(
                 let requester_username = username.clone();
                 tokio::spawn(async move {
                     let content = format!(
-                        "Permintaan akses dashboard baru dari **{requester_username}** (ID: {user_id}). Tinjau di {web_base_url}/admin/approvals"
+                        "New dashboard access request from **{requester_username}** (ID: {user_id}). Review it at {web_base_url}/admin/approvals"
                     );
                     if let Err(err) =
                         discord_api::send_dm(&http, &bot_token, owner_id, &content).await

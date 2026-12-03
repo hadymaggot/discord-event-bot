@@ -12,11 +12,11 @@ pub struct TokenResponse {
 fn parse_token_response(value: serde_json::Value) -> anyhow::Result<TokenResponse> {
     let access_token = value["access_token"]
         .as_str()
-        .ok_or_else(|| anyhow::anyhow!("respons token Discord tidak berisi access_token"))?
+        .ok_or_else(|| anyhow::anyhow!("Discord token response has no access_token"))?
         .to_string();
     let refresh_token = value["refresh_token"]
         .as_str()
-        .ok_or_else(|| anyhow::anyhow!("respons token Discord tidak berisi refresh_token"))?
+        .ok_or_else(|| anyhow::anyhow!("Discord token response has no refresh_token"))?
         .to_string();
     Ok(TokenResponse {
         access_token,
@@ -95,7 +95,7 @@ pub async fn fetch_current_user(
 
     let id: u64 = value["id"]
         .as_str()
-        .ok_or_else(|| anyhow::anyhow!("field id tidak ada"))?
+        .ok_or_else(|| anyhow::anyhow!("missing id field"))?
         .parse()?;
     let username = value["username"].as_str().unwrap_or("Pengguna").to_string();
     Ok((id, username))
@@ -332,7 +332,7 @@ pub async fn post_event_announcement(
 
     let id_str = resp["id"]
         .as_str()
-        .ok_or_else(|| anyhow::anyhow!("respons tanpa id pesan"))?;
+        .ok_or_else(|| anyhow::anyhow!("response has no message id"))?;
     Ok(id_str.parse()?)
 }
 
