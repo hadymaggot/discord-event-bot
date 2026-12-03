@@ -39,6 +39,30 @@ Database: PostgreSQL self-host, satu sumber data yang dibaca/ditulis oleh
 `bot` maupun `web` — perubahan dari dashboard langsung dipakai scheduler,
 tanpa perlu restart bot.
 
+### Alur Proses Bisnis
+
+```mermaid
+flowchart TD
+    A1["/event-setup atau dashboard: atur channel, role mention, timezone, reminder tiers"] --> A2[Konfigurasi guild tersimpan]
+    A2 --> B1["/event-add atau dashboard: buat event baru"]
+    B1 --> B2[Event + tingkatan reminder tersimpan ke database]
+    B2 --> B3[Bot kirim embed pengumuman + tombol RSVP]
+    B3 --> C1[Member klik Hadir / Mungkin / Tidak Hadir]
+    C1 --> C2[event_rsvps di-upsert, embed pengumuman diperbarui]
+    B2 --> D1[Scheduler loop setiap 30 detik]
+    D1 --> D2{Ada reminder yang jatuh tempo?}
+    D2 -- Tidak --> D1
+    D2 -- Ya --> D3[Terjemahkan judul/deskripsi bila perlu, hasil di-cache]
+    D3 --> D4[Kirim pesan reminder ke channel pengumuman]
+    D4 --> D5{Tier reminder "mulai sekarang" & event berulang?}
+    D5 -- Ya --> D6[Hitung occurrence berikutnya]
+    D6 --> B2
+    D5 -- Tidak --> D7[Tandai reminder sebagai terkirim]
+    D7 --> D1
+    B2 --> E1["/event-delete atau dashboard: batalkan event"]
+    E1 --> E2[Status event jadi cancelled, reminder berikutnya dilewati]
+```
+
 ### Mulai cepat
 
 ```bash
@@ -162,6 +186,30 @@ bisa mengubah pengaturan server dan membuat/membatalkan event tanpa
 mengetik slash command. Bahasa antarmuka bisa diganti EN/ID lewat ikon
 bendera di pojok kanan atas, tersimpan di cookie preferensi (bukan cookie
 sesi login).
+
+#### Diagram Alur Akses & Persetujuan
+
+```mermaid
+flowchart TD
+    A[Buka dashboard] --> B{Punya passkey terdaftar?}
+    B -- Ya --> C[Login dengan passkey]
+    C --> D[Sesi dashboard aktif]
+    B -- Tidak / gagal --> E[Login lewat Discord OAuth2]
+    E --> F{Discord user ID == OWNER_DISCORD_ID?}
+    F -- Ya --> G[Auto-approved sebagai owner/super admin]
+    G --> D
+    F -- Tidak --> H[Status: menunggu persetujuan]
+    H --> I[Owner menerima DM notifikasi]
+    I --> J[Owner review di /admin/approvals]
+    J -- Disetujui --> K[Pemohon menerima DM]
+    K --> L[Daftarkan passkey sendiri di /passkey/setup]
+    L --> D
+    J -- Ditolak / dicabut --> H
+    D --> M{Setiap aksi tulis}
+    M --> N[Re-verifikasi izin Manage Server/Administrator ke Discord]
+    N -- Lolos --> O[Aksi dijalankan]
+    N -- Gagal / dicabut --> P[Akses ditolak + sesi logout]
+```
 
 #### Fitur translator
 
@@ -305,6 +353,30 @@ Docker Compose — no local Rust toolchain required.
 Database: self-hosted PostgreSQL, a single source of data read and written
 by both `bot` and `web` — changes made from the dashboard are picked up by
 the scheduler immediately, with no bot restart required.
+
+### Business Process Flow
+
+```mermaid
+flowchart TD
+    A1["/event-setup or dashboard: set channel, mention role, timezone, reminder tiers"] --> A2[Guild configuration saved]
+    A2 --> B1["/event-add or dashboard: create a new event"]
+    B1 --> B2[Event + reminder tiers saved to the database]
+    B2 --> B3[Bot posts an announcement embed with RSVP buttons]
+    B3 --> C1[Member clicks Attending / Maybe / Not Attending]
+    C1 --> C2[event_rsvps upserted, announcement embed updated]
+    B2 --> D1[Scheduler loop every 30 seconds]
+    D1 --> D2{Any reminder due?}
+    D2 -- No --> D1
+    D2 -- Yes --> D3[Translate title/description if needed, cache the result]
+    D3 --> D4[Send the reminder message to the announcement channel]
+    D4 --> D5{Reminder tier is "right now" & event recurring?}
+    D5 -- Yes --> D6[Compute the next occurrence]
+    D6 --> B2
+    D5 -- No --> D7[Mark reminder as sent]
+    D7 --> D1
+    B2 --> E1["/event-delete or dashboard: cancel the event"]
+    E1 --> E2[Event status becomes cancelled, future reminders skipped]
+```
 
 ### Quick start
 
