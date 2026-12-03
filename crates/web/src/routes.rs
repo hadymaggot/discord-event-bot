@@ -273,6 +273,7 @@ async fn home(State(state): State<AppState>, headers: HeaderMap) -> Response {
     Html(templates::page_home(
         lang,
         &session.username,
+        session.user_id,
         &guilds,
         has_passkey,
         admin.is_owner,

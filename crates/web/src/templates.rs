@@ -937,6 +937,7 @@ pub fn page_admin_approvals(lang: Lang, admins: &[db::models::DashboardAdmin]) -
 pub fn page_home(
     lang: Lang,
     username: &str,
+    user_id: u64,
     guilds: &[ManagedGuild],
     has_passkey: bool,
     is_owner: bool,
@@ -1053,7 +1054,8 @@ pub fn page_home(
 </div>
 <h2>{}</h2>
 {rows}
-</div>"#,
+</div>
+<script>try {{ localStorage.setItem('passkey_user_id', '{user_id}'); }} catch (e) {{}}</script>"#,
             t(lang, "Hello,", "Halo,"),
             esc(username),
             t(lang, "Servers you manage", "Server yang kamu kelola"),
