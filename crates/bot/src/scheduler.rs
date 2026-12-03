@@ -60,6 +60,7 @@ async fn send_due_reminders(
 
         let embed = embeds::build_reminder_embed(
             &reminder.title,
+            reminder.icon.as_deref(),
             &reminder.description,
             reminder.start_time_utc.timestamp(),
             reminder.offset_minutes,
@@ -138,6 +139,7 @@ async fn advance_recurring_events(pool: &PgPool) -> anyhow::Result<()> {
                     db::time::next_rule_occurrence(
                         &rule.frequency,
                         rule.weekday,
+                        rule.day_of_month,
                         rule.time_minutes,
                         &tz,
                         event.start_time_utc,

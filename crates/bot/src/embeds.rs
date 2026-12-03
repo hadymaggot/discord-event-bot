@@ -53,29 +53,70 @@ pub fn build_announcement_embed(event: &Event, counts: &RsvpCounts) -> CreateEmb
     embed
 }
 
+/// Flag/globe emoji shown next to a translation field, for the language codes offered in the
+/// dashboard's "Announcement translation languages" picker.
+fn language_flag(code: &str) -> &'static str {
+    match code.to_ascii_lowercase().as_str() {
+        "ar" => "🇸🇦",
+        "az" => "🇦🇿",
+        "zh" => "🇨🇳",
+        "cs" => "🇨🇿",
+        "nl" => "🇳🇱",
+        "en" => "🇬🇧",
+        "fi" => "🇫🇮",
+        "fr" => "🇫🇷",
+        "de" => "🇩🇪",
+        "el" => "🇬🇷",
+        "he" => "🇮🇱",
+        "hi" => "🇮🇳",
+        "hu" => "🇭🇺",
+        "id" => "🇮🇩",
+        "ga" => "🇮🇪",
+        "it" => "🇮🇹",
+        "ja" => "🇯🇵",
+        "ko" => "🇰🇷",
+        "fa" => "🇮🇷",
+        "pl" => "🇵🇱",
+        "pt" => "🇵🇹",
+        "ru" => "🇷🇺",
+        "sk" => "🇸🇰",
+        "es" => "🇪🇸",
+        "sv" => "🇸🇪",
+        "tr" => "🇹🇷",
+        "uk" => "🇺🇦",
+        "vi" => "🇻🇳",
+        _ => "🌐",
+    }
+}
+
 /// Reminder embed sent by the scheduler, optionally including translations.
 pub fn build_reminder_embed(
     title: &str,
+    icon: Option<&str>,
     description: &str,
     start_time_unix: i64,
     offset_minutes: i32,
     translations: &[(String, String, String)],
 ) -> CreateEmbed {
-    let heading = if offset_minutes <= 0 {
-        "Event dimulai sekarang!".to_string()
+    let (emoji, heading) = if offset_minutes <= 0 {
+        ("🚀", "Event dimulai sekarang!".to_string())
     } else if offset_minutes < 60 {
-        format!("Pengingat: {offset_minutes} menit lagi")
+        ("⏰", format!("Pengingat: {offset_minutes} menit lagi"))
     } else if offset_minutes < 1440 {
-        format!("Pengingat: {} jam lagi", offset_minutes / 60)
+        ("⏰", format!("Pengingat: {} jam lagi", offset_minutes / 60))
     } else {
-        format!("Pengingat: {} hari lagi", offset_minutes / 1440)
+        (
+            "📅",
+            format!("Pengingat: {} hari lagi", offset_minutes / 1440),
+        )
     };
+    let icon_prefix = icon.map(|i| format!("{i} ")).unwrap_or_default();
 
     let mut embed = CreateEmbed::new()
-        .title(format!("{heading}: {title}"))
-        .description(description)
+        .title(format!("{emoji} {heading}"))
+        .description(format!("### {icon_prefix}{title}\n{description}"))
         .field(
-            "Waktu Mulai",
+            "🕒 Waktu Mulai",
             format!("<t:{start_time_unix}:F> (<t:{start_time_unix}:R>)"),
             false,
         )
@@ -83,7 +124,11 @@ pub fn build_reminder_embed(
 
     for (lang_code, translated_title, translated_description) in translations {
         embed = embed.field(
-            format!("Terjemahan ({lang_code})"),
+            format!(
+                "{} Terjemahan ({})",
+                language_flag(lang_code),
+                lang_code.to_ascii_uppercase()
+            ),
             format!("**{translated_title}**\n{translated_description}"),
             false,
         );

@@ -157,6 +157,7 @@ pub struct DueReminder {
     pub title: String,
     pub description: String,
     pub start_time_utc: DateTime<Utc>,
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]

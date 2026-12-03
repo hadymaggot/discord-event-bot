@@ -223,7 +223,8 @@ pub async fn claim_due_reminders(pool: &PgPool, limit: i64) -> sqlx::Result<Vec<
             e.channel_id,
             e.title,
             e.description,
-            e.start_time_utc
+            e.start_time_utc,
+            e.icon
         FROM event_reminders er
         JOIN events e ON e.id = er.event_id
         WHERE er.sent_at IS NULL
