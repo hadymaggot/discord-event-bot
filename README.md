@@ -87,8 +87,9 @@ docker compose up --build
 5. Tab **General Information**: catat `DISCORD_APPLICATION_ID` dan
    `DISCORD_PUBLIC_KEY`.
 6. Tab **OAuth2 > URL Generator**: pilih scope `bot` + `applications.commands`,
-   izin minimal (View Channel, Send Messages, Embed Links, Manage Events jika
-   perlu sinkron Scheduled Events). Tautan yang dihasilkan di sinilah yang
+   izin minimal (View Channel, Send Messages, Embed Links, Read Message
+   History -- dibutuhkan command **Translate**, Manage Events jika perlu
+   sinkron Scheduled Events). Tautan yang dihasilkan di sinilah yang
    dibagikan untuk meng-install bot ke server lain.
 7. Catat Discord user ID Anda sendiri (aktifkan Developer Mode di Discord
    lalu klik kanan nama Anda → **Copy User ID**) untuk diisi ke
@@ -402,9 +403,10 @@ docker compose up --build
 5. **General Information** tab: note `DISCORD_APPLICATION_ID` and
    `DISCORD_PUBLIC_KEY`.
 6. **OAuth2 > URL Generator** tab: select scopes `bot` + `applications.commands`,
-   with minimal permissions (View Channel, Send Messages, Embed Links,
-   Manage Events if Scheduled Events sync is needed). The resulting link is
-   what you share to install the bot on other servers.
+   with minimal permissions (View Channel, Send Messages, Embed Links, Read
+   Message History -- required by the **Translate** command, Manage Events
+   if Scheduled Events sync is needed). The resulting link is what you share
+   to install the bot on other servers.
 7. Note your own Discord user ID (enable Developer Mode in Discord, then
    right-click your name → **Copy User ID**) to fill in `OWNER_DISCORD_ID`
    in `.env` -- this account becomes the dashboard's owner/super admin.
