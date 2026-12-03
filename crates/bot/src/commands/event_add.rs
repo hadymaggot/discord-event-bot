@@ -1,6 +1,60 @@
+use poise::serenity_prelude as serenity;
 use serenity::all::{ChannelId, CreateAllowedMentions, CreateMessage};
 
 use crate::{embeds, Context, Error};
+
+/// Recurrence choice shown as a dropdown in Discord, instead of a free-typed string --
+/// removes the most common typo source in `/event-add`.
+#[derive(Debug, poise::ChoiceParameter)]
+pub enum RecurrenceChoice {
+    #[name = "Tidak berulang"]
+    None,
+    #[name = "Harian"]
+    Daily,
+    #[name = "Mingguan"]
+    Weekly,
+    #[name = "Bulanan"]
+    Monthly,
+}
+
+impl RecurrenceChoice {
+    fn as_db_str(&self) -> &'static str {
+        match self {
+            RecurrenceChoice::None => "none",
+            RecurrenceChoice::Daily => "daily",
+            RecurrenceChoice::Weekly => "weekly",
+            RecurrenceChoice::Monthly => "monthly",
+        }
+    }
+}
+
+/// This server's configured timezone, or the bot's default if `/event-setup` hasn't run yet.
+/// Shared by the command body and the `start_time` autocomplete so both agree on the same zone.
+async fn resolve_timezone(ctx: Context<'_>) -> String {
+    let Some(guild_id) = ctx.guild_id() else {
+        return ctx.data().default_timezone.clone();
+    };
+    match db::queries::get_guild_config(&ctx.data().pool, guild_id.get() as i64).await {
+        Ok(Some(config)) => config.timezone,
+        _ => ctx.data().default_timezone.clone(),
+    }
+}
+
+/// Suggests a few ready-made "YYYY-MM-DD HH:MM" slots (today/tomorrow/day after, in this
+/// server's timezone) so most users never have to type the exact format by hand. Poise builds
+/// the actual `CreateAutocompleteResponse` itself from whatever iterator this returns -- it
+/// does not accept the response builder directly.
+async fn autocomplete_start_time(
+    ctx: Context<'_>,
+    _partial: &str,
+) -> impl Iterator<Item = serenity::AutocompleteChoice> {
+    let timezone = resolve_timezone(ctx).await;
+    let suggestions = db::time::suggest_start_times(&timezone, chrono::Utc::now());
+
+    suggestions
+        .into_iter()
+        .map(|(label, value)| serenity::AutocompleteChoice::new(label, value))
+}
 
 // Creates a new event: sends an announcement embed with RSVP buttons to the server's
 // announcement channel (set via /event-setup), or to the channel this command was run
@@ -15,10 +69,9 @@ pub async fn event_add(
     #[description = "Judul event"] title: String,
     #[description = "Deskripsi event"] description: String,
     #[description = "Waktu mulai, format: YYYY-MM-DD HH:MM (sesuai timezone server)"]
+    #[autocomplete = "autocomplete_start_time"]
     start_time: String,
-    #[description = "Berulang: none/daily/weekly/monthly (default: none)"] recurrence: Option<
-        String,
-    >,
+    #[description = "Berulang (default: Tidak berulang)"] recurrence: Option<RecurrenceChoice>,
     #[description = "Maksimal peserta (opsional)"] max_participants: Option<i64>,
     #[description = "Emoji/ikon event (opsional), contoh: ⭐"] icon: Option<String>,
 ) -> Result<(), Error> {
@@ -37,12 +90,11 @@ pub async fn event_add(
         return Ok(());
     }
 
-    let recurrence = recurrence.unwrap_or_else(|| "none".to_string());
-    if db::models::Recurrence::parse(&recurrence).is_none() {
-        ctx.say("Nilai recurrence tidak valid. Gunakan: none, daily, weekly, atau monthly.")
-            .await?;
-        return Ok(());
-    }
+    let recurrence = recurrence
+        .as_ref()
+        .map(RecurrenceChoice::as_db_str)
+        .unwrap_or("none")
+        .to_string();
 
     let guild_config = db::queries::get_guild_config(&ctx.data().pool, guild_id_i64).await?;
     let timezone_str = guild_config

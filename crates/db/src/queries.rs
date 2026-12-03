@@ -257,7 +257,7 @@ pub async fn claim_due_reminders(pool: &PgPool, limit: i64) -> sqlx::Result<Vec<
 pub async fn replace_recurrence_rules(
     pool: &PgPool,
     event_id: Uuid,
-    rules: &[(String, Option<i16>, i16)],
+    rules: &[(String, Option<i16>, Option<i16>, i16)],
 ) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
 
@@ -266,13 +266,14 @@ pub async fn replace_recurrence_rules(
         .execute(&mut *tx)
         .await?;
 
-    for (frequency, weekday, time_minutes) in rules {
+    for (frequency, weekday, day_of_month, time_minutes) in rules {
         sqlx::query(
-            "INSERT INTO event_recurrence_rules (event_id, frequency, weekday, time_minutes) VALUES ($1, $2, $3, $4)",
+            "INSERT INTO event_recurrence_rules (event_id, frequency, weekday, day_of_month, time_minutes) VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(event_id)
         .bind(frequency)
         .bind(weekday)
+        .bind(day_of_month)
         .bind(time_minutes)
         .execute(&mut *tx)
         .await?;
@@ -319,8 +320,8 @@ pub async fn clone_recurrence_rules_for_new_event(
 ) -> sqlx::Result<()> {
     sqlx::query(
         r#"
-        INSERT INTO event_recurrence_rules (event_id, frequency, weekday, time_minutes)
-        SELECT $2, frequency, weekday, time_minutes FROM event_recurrence_rules WHERE event_id = $1
+        INSERT INTO event_recurrence_rules (event_id, frequency, weekday, day_of_month, time_minutes)
+        SELECT $2, frequency, weekday, day_of_month, time_minutes FROM event_recurrence_rules WHERE event_id = $1
         "#,
     )
     .bind(source_event_id)

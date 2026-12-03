@@ -667,12 +667,13 @@ struct EventForm {
 struct RecurrenceRuleInput {
     frequency: String,
     weekday: Option<i16>,
+    day_of_month: Option<i16>,
     time_minutes: i16,
 }
 
 /// Parses and validates the `recurrence_rules` JSON field. Returns `None` on malformed input
 /// (caller turns that into a 400), or `Some(vec![])` for "does not repeat".
-fn parse_recurrence_rules(raw: &str) -> Option<Vec<(String, Option<i16>, i16)>> {
+fn parse_recurrence_rules(raw: &str) -> Option<Vec<(String, Option<i16>, Option<i16>, i16)>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Some(Vec::new());
@@ -694,7 +695,15 @@ fn parse_recurrence_rules(raw: &str) -> Option<Vec<(String, Option<i16>, i16)>> 
         } else {
             None
         };
-        rules.push((input.frequency, weekday, input.time_minutes));
+        let day_of_month = if input.frequency == "monthly" {
+            match input.day_of_month {
+                Some(d) if (1..=31).contains(&d) => Some(d),
+                _ => return None,
+            }
+        } else {
+            None
+        };
+        rules.push((input.frequency, weekday, day_of_month, input.time_minutes));
     }
     Some(rules)
 }

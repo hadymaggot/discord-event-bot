@@ -49,11 +49,10 @@ fn render_day_entry(e: &DayEntry) -> String {
 }
 
 /// Which, if any, of `event`'s occurrences land on `date` (in the guild's timezone), and at
-/// what local time(s). Events with rows in `event_recurrence_rules` are matched rule-by-rule;
-/// events without any (one-off, or created before that table existed) fall back to the legacy
-/// single-column `recurrence`. Monthly recurrence is intentionally skipped here -- it's already
-/// only a "+30 days" approximation elsewhere in this codebase, not worth replicating into a
-/// calendar-accurate weekly view.
+/// what local time(s). Events with rows in `event_recurrence_rules` are matched rule-by-rule
+/// (monthly rules match by `day_of_month`, so this is calendar-accurate); events without any
+/// rows (one-off, or created before that table existed) fall back to the legacy single-column
+/// `recurrence`, which has no day-of-month to match against, so monthly is skipped there.
 fn day_entry_for_event(
     date: NaiveDate,
     event: &Event,
@@ -61,6 +60,7 @@ fn day_entry_for_event(
     tz_str: &str,
 ) -> Option<DayEntry> {
     let weekday = date.weekday().num_days_from_sunday() as i16;
+    let day_of_month = date.day() as i16;
 
     let times_minutes: Vec<i32> = match rules {
         Some(rules) if !rules.is_empty() => {
@@ -69,6 +69,7 @@ fn day_entry_for_event(
                 .filter(|r| match r.frequency.as_str() {
                     "daily" => true,
                     "weekly" => r.weekday == Some(weekday),
+                    "monthly" => r.day_of_month == Some(day_of_month),
                     _ => false,
                 })
                 .map(|r| r.time_minutes as i32)

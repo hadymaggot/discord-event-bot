@@ -10,7 +10,9 @@ fn hex_encode(bytes: &[u8]) -> String {
 
 /// Languages bundled by LibreTranslate's default model set -- used both to render the
 /// dropdown options and to look up a display name for a language code already saved in a
-/// guild's config.
+/// guild's config. English stays in the list: an event's title/description can be written in
+/// any language (there's no source-language detection yet), so "translate to English" is a
+/// legitimate target, not just a redundant no-op.
 const LANGUAGE_OPTIONS: &[(&str, &str)] = &[
     ("ar", "Arabic"),
     ("az", "Azerbaijani"),
@@ -113,6 +115,28 @@ fn format_toolbar(lang: Lang, target_id: &str, include_lists: bool) -> String {
         italic_title = t(lang, "Italic", "Miring"),
         underline_title = t(lang, "Underline", "Garis bawah"),
         strike_title = t(lang, "Strikethrough", "Coret"),
+    )
+}
+
+/// A curated set of emoji shown as quick-pick buttons next to the event icon field, so most
+/// users never have to type or copy-paste an emoji by hand (the text input stays editable for
+/// anyone who wants a different one).
+const ICON_CHOICES: &[&str] = &[
+    "⭐", "🎉", "📅", "🔔", "⚔️", "🏆", "🎮", "📢", "🛡️", "🔥", "🌙", "☀️", "🗡️", "💰", "🎯", "🧭",
+];
+
+fn icon_picker_field(placeholder: &str) -> String {
+    let buttons: String = ICON_CHOICES
+        .iter()
+        .map(|icon| {
+            format!(
+                r#"<button type="button" class="btn emoji-pick-btn" onclick="pickIcon('{icon}')">{icon}</button>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<input type="text" id="event-icon" name="icon" maxlength="8" placeholder="{placeholder}">
+<div class="emoji-picker">{buttons}</div>"#
     )
 }
 
@@ -232,6 +256,9 @@ fn recurrence_rule_field(lang: Lang) -> String {
         .map(|n| serde_json::to_string(n).unwrap_or_else(|_| "\"\"".to_string()))
         .collect::<Vec<_>>()
         .join(",");
+    let day_options: String = (1..=31)
+        .map(|d| format!(r#"<option value="{d}">{d}</option>"#))
+        .collect();
 
     let freq_daily = t(lang, "Daily", "Harian");
     let freq_weekly = t(lang, "Weekly", "Mingguan");
@@ -248,13 +275,16 @@ fn recurrence_rule_field(lang: Lang) -> String {
 <div id="recurrence_rules-list" class="badge-list"></div>
 <input type="hidden" id="recurrence_rules-hidden" name="recurrence_rules">
 <div class="badge-add-row">
-<select id="recurrence_rules-freq" onchange="toggleRecurrenceWeekday()">
+<select id="recurrence_rules-freq" onchange="toggleRecurrenceFields()">
 <option value="daily">{freq_daily}</option>
 <option value="weekly" selected>{freq_weekly}</option>
 <option value="monthly">{freq_monthly}</option>
 </select>
 <select id="recurrence_rules-weekday">
 {weekday_options}
+</select>
+<select id="recurrence_rules-day">
+{day_options}
 </select>
 <input type="time" id="recurrence_rules-time" value="09:00">
 <button type="button" onclick="addRecurrenceRule()">{add_label}</button>
@@ -563,7 +593,11 @@ td button, td .btn{{margin-top:0}}
 .form-grid .field-wide{{grid-column:1 / -1}}
 @media (max-width: 560px){{.form-grid{{grid-template-columns:1fr}}}}
 .format-toolbar{{display:flex;gap:.3rem;margin-top:.5rem;flex-wrap:wrap}}
+.format-toolbar.toolbar-spacer{{visibility:hidden}}
 .toolbar-btn{{margin-top:0;padding:.25rem .55rem;font-size:.78rem;line-height:1;min-width:1.9rem;text-align:center}}
+.emoji-picker{{display:flex;gap:.3rem;flex-wrap:wrap;margin-top:.5rem}}
+.emoji-pick-btn{{margin-top:0;padding:.25rem .45rem;font-size:1rem;line-height:1;min-width:2.1rem;text-align:center}}
+.form-grid > button{{align-self:end;margin-top:0}}
 </style>
 <script>
 function toggleFit(id, btn) {{
@@ -643,11 +677,12 @@ function initRecurrenceRules(initial, labels) {{
   recurrenceRules = initial.slice();
   recurrenceLabels = labels;
   renderRecurrenceRules();
-  toggleRecurrenceWeekday();
+  toggleRecurrenceFields();
 }}
-function toggleRecurrenceWeekday() {{
+function toggleRecurrenceFields() {{
   var freq = document.getElementById('recurrence_rules-freq').value;
   document.getElementById('recurrence_rules-weekday').style.display = freq === 'weekly' ? '' : 'none';
+  document.getElementById('recurrence_rules-day').style.display = freq === 'monthly' ? '' : 'none';
 }}
 function recurrenceRuleLabel(rule) {{
   var h = String(Math.floor(rule.time_minutes / 60)).padStart(2, '0');
@@ -656,6 +691,9 @@ function recurrenceRuleLabel(rule) {{
   if (rule.frequency === 'weekly') {{
     var dayLabel = recurrenceLabels.weekday[rule.weekday] || '';
     return freqLabel + ' · ' + dayLabel + ' · ' + h + ':' + m;
+  }}
+  if (rule.frequency === 'monthly') {{
+    return freqLabel + ' · ' + rule.day_of_month + ' · ' + h + ':' + m;
   }}
   return freqLabel + ' · ' + h + ':' + m;
 }}
@@ -676,15 +714,22 @@ function addRecurrenceRule() {{
   var parts = timeVal.split(':');
   var timeMinutes = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
   var weekday = null;
+  var dayOfMonth = null;
   if (freq === 'weekly') {{
     weekday = parseInt(document.getElementById('recurrence_rules-weekday').value, 10);
+  }} else if (freq === 'monthly') {{
+    dayOfMonth = parseInt(document.getElementById('recurrence_rules-day').value, 10);
   }}
-  recurrenceRules.push({{ frequency: freq, weekday: weekday, time_minutes: timeMinutes }});
+  recurrenceRules.push({{ frequency: freq, weekday: weekday, day_of_month: dayOfMonth, time_minutes: timeMinutes }});
   renderRecurrenceRules();
 }}
 function removeRecurrenceRule(idx) {{
   recurrenceRules.splice(idx, 1);
   renderRecurrenceRules();
+}}
+function pickIcon(value) {{
+  var el = document.getElementById('event-icon');
+  if (el) el.value = value;
 }}
 </script>
 </head>
@@ -1110,6 +1155,7 @@ pub fn page_guild(
     let title_toolbar = format_toolbar(lang, "event-title", false);
     let description_toolbar = format_toolbar(lang, "event-description", true);
     let recurrence_field = recurrence_rule_field(lang);
+    let icon_field = icon_picker_field("⭐");
 
     let role_options = format!(
         r#"<option value="">{}</option>{}"#,
@@ -1272,6 +1318,7 @@ pub fn page_guild(
 </div>
 <div class="field">
 <label>{start_time_label}</label>
+<div class="format-toolbar toolbar-spacer" aria-hidden="true"><button type="button" class="btn toolbar-btn" tabindex="-1">&nbsp;</button></div>
 <input type="datetime-local" name="start_time" required>
 </div>
 <div class="field">
@@ -1280,7 +1327,7 @@ pub fn page_guild(
 </div>
 <div class="field">
 <label>{icon_label}</label>
-<input type="text" name="icon" maxlength="8" placeholder="{icon_placeholder}">
+{icon_field}
 </div>
 <div class="field field-wide">
 <label>{recurrence_label}</label>
@@ -1368,7 +1415,6 @@ pub fn page_guild(
                 "Maksimal peserta (opsional)"
             ),
             icon_label = t(lang, "Icon/emoji (optional)", "Ikon/emoji (opsional)"),
-            icon_placeholder = "⭐",
             create_event = t(lang, "Create Event", "Buat Event"),
             scheduled_heading = t(lang, "Scheduled Events", "Event Terjadwal"),
             col_title = t(lang, "Title", "Judul"),

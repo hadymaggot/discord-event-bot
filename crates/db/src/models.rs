@@ -166,6 +166,8 @@ pub struct EventRecurrenceRule {
     pub event_id: Uuid,
     pub frequency: String,
     pub weekday: Option<i16>,
+    /// Only meaningful (and required) when `frequency` is "monthly".
+    pub day_of_month: Option<i16>,
     pub time_minutes: i16,
     pub created_at: DateTime<Utc>,
 }
