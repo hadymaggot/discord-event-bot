@@ -27,3 +27,9 @@ axum = "0.7"
 rand = "0.8"
 urlencoding = "2.1"
 webauthn-rs.workspace = true
+# webauthn-rs (via webauthn-attestation-ca) transitively pulls in openssl-sys, which by
+# default needs the system OpenSSL dev headers (libssl-dev/openssl.pc) to build and the
+# matching shared library to run. "vendored" builds OpenSSL from source instead and links
+# it statically, so neither the builder nor the runtime Docker image needs any OpenSSL
+# package installed.
+openssl = { version = "0.10", features = ["vendored"] }
