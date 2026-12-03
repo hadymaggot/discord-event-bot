@@ -1,3 +1,4 @@
+use chrono::Datelike;
 use db::models::{Event, GuildConfig, RsvpCounts};
 
 use crate::auth::ManagedGuild;
@@ -12,10 +13,14 @@ pub fn esc(input: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn layout(lang: Lang, title: &str, body: &str, show_logout: bool) -> String {
+fn layout(lang: Lang, title: &str, body: &str, show_logout: bool, show_back: bool) -> String {
     let en_current = if lang == Lang::En { r#" aria-current="page""# } else { "" };
     let id_current = if lang == Lang::Id { r#" aria-current="page""# } else { "" };
-    let back_label = t(lang, "Server List", "Daftar Server");
+    let back_link = if show_back {
+        format!(r#"<a href="/">&larr; {}</a>"#, t(lang, "Server List", "Daftar Server"))
+    } else {
+        String::new()
+    };
     let logout_btn = if show_logout {
         format!(
             r#"<a href="/logout" class="btn btn-sm">{}</a>"#,
@@ -49,17 +54,17 @@ body{{
 }}
 a{{color:var(--primary);text-decoration:none}}
 a:hover{{text-decoration:underline}}
-.topbar{{display:flex;align-items:center;gap:1rem;padding:1rem 1.4rem;font-family:var(--mono);font-size:.82rem;max-width:880px;margin:0 auto}}
-.topbar a{{color:var(--muted)}}
+.topbar{{display:flex;align-items:center;min-height:2.3rem;gap:1rem;padding:1rem 1.4rem;font-family:var(--mono);font-size:.82rem}}
+.topbar a{{color:var(--muted);display:inline-flex;align-items:center}}
 .topbar a:hover{{color:var(--primary)}}
-.tb-right{{margin-left:auto;display:inline-flex;align-items:center;gap:1rem}}
-.tb-lang{{display:inline-flex;align-items:center;gap:.5rem}}
-.tb-lang img{{vertical-align:-3px;border-radius:2px;display:block}}
-.tb-lang a{{line-height:0}}
+.tb-right{{margin-left:auto;display:flex;align-items:center;gap:1rem}}
+.tb-lang{{display:flex;align-items:center;gap:.5rem}}
+.tb-lang a{{display:flex;align-items:center}}
+.tb-lang img{{display:block;border-radius:2px}}
 .tb-lang a[aria-current]{{opacity:1}}
 .tb-lang a:not([aria-current]){{opacity:.55}}
 .tb-lang a:hover{{opacity:1}}
-.btn-sm{{margin-top:0;padding:.35rem .85rem;font-size:.75rem}}
+.btn-sm{{margin-top:0;padding:.35rem .85rem;font-size:.75rem;line-height:1}}
 .wrap{{max-width:880px;margin:0 auto;padding:0 1.2rem}}
 .card{{
   background:linear-gradient(180deg,rgba(24,28,24,.84),rgba(16,16,16,.86));
@@ -86,17 +91,24 @@ button[type=submit]:hover{{background:var(--secondary)}}
 button.danger{{border-color:rgba(255,138,61,.5);color:#ff8a3d}}
 button.danger:hover{{background:rgba(255,138,61,.12);border-color:#ff8a3d}}
 table{{width:100%;border-collapse:collapse;margin-top:.6rem;font-size:.88rem}}
-th, td{{text-align:left;padding:.6rem .4rem;border-bottom:1px solid var(--line)}}
+th, td{{text-align:left;padding:.6rem .4rem;border-bottom:1px solid var(--line);vertical-align:middle}}
 th{{font-family:var(--mono);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}}
+.guild-table{{table-layout:fixed}}
+.guild-table th, .guild-table td{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.guild-table th:first-child, .guild-table td:first-child{{width:2.6rem;white-space:normal}}
+.guild-table th:last-child, .guild-table td:last-child{{width:1%;text-align:right}}
 .muted{{color:var(--muted);font-size:.85rem}}
 .mono{{font-family:var(--mono)}}
-.guild-icon-fallback{{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(122,197,90,.15);color:var(--primary);font-family:var(--mono);font-size:.75rem;font-weight:700}}
-table td{{vertical-align:middle}}
+.guild-icon-fallback{{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(122,197,90,.15);color:var(--primary);font-family:var(--mono);font-size:.75rem;font-weight:700}}
 .collapsible{{display:none;margin-top:1.1rem}}
 .collapsible.open{{display:block}}
 .toggle-btn{{margin-top:0}}
 .toggle-btn[aria-expanded="true"]{{background:rgba(122,197,90,.1)}}
 .brand{{display:flex;align-items:center;gap:.5rem;font-family:var(--mono);font-size:.78rem;color:var(--secondary);opacity:.9;margin:0 0 .9rem}}
+.cyberpunk-footer{{position:fixed;bottom:.4rem;left:0;width:100%;padding:0 1rem;text-align:center;font-family:var(--mono);font-size:.78rem;line-height:1.3;z-index:999;pointer-events:none}}
+.footer-content{{display:inline-block;padding:.2rem .9rem;color:var(--text);background-color:rgba(18,18,18,.35);border:1px solid rgba(122,197,90,.25);border-radius:999px;backdrop-filter:blur(10px) saturate(140%);pointer-events:auto}}
+.footer-content p{{margin:0}}
+.glow-text{{color:var(--primary);text-shadow:0 0 5px var(--primary)}}
 </style>
 <script>
 function toggleFit(id, btn) {{
@@ -108,7 +120,7 @@ function toggleFit(id, btn) {{
 </head>
 <body>
 <header class="topbar">
-<a href="/">&larr; {back_label}</a>
+{back_link}
 <span class="tb-right">
 <span class="tb-lang">
 <a href="/lang/en" hreflang="en" lang="en" title="English"{en_current}><img src="https://flagcdn.com/gb.svg" width="20" alt="English"></a>
@@ -120,9 +132,15 @@ function toggleFit(id, btn) {{
 <main class="wrap">
 {body}
 </main>
+<footer class="cyberpunk-footer">
+<div class="footer-content">
+<p><span class="glow-text">discord-event-bot</span> &#9760;&#65039; {year}</p>
+</div>
+</footer>
 </body>
 </html>"#,
         lang_code = lang.as_str(),
+        year = chrono::Utc::now().year(),
     )
 }
 
@@ -146,6 +164,7 @@ pub fn page_login(lang: Lang) -> String {
 <a href="/login"><button type="button">{cta}</button></a>
 </div>"#
         ),
+        false,
         false,
     )
 }
@@ -199,7 +218,7 @@ pub fn page_home(lang: Lang, username: &str, guilds: &[ManagedGuild]) -> String 
             .join("\n");
 
         format!(
-            r#"<table>
+            r#"<table class="guild-table">
 <thead><tr>
 <th></th>
 <th>{name_label}</th>
@@ -231,6 +250,7 @@ pub fn page_home(lang: Lang, username: &str, guilds: &[ManagedGuild]) -> String 
             t(lang, "Servers you manage", "Server yang kamu kelola"),
         ),
         true,
+        false,
     )
 }
 
@@ -429,6 +449,7 @@ pub fn page_guild(
             col_start = t(lang, "Start Time", "Waktu Mulai"),
             col_rsvp = "RSVP",
         ),
+        true,
         true,
     )
 }
