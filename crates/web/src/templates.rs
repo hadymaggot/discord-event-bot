@@ -556,7 +556,7 @@ td button, td .btn{{margin-top:0}}
 .badge-chip{{display:inline-flex;align-items:center;gap:.35rem;background:rgba(122,197,90,.14);border:1px solid rgba(122,197,90,.4);color:var(--text);border-radius:999px;padding:.25rem .4rem .25rem .7rem;font-family:var(--mono);font-size:.78rem}}
 .badge-chip button{{all:unset;cursor:pointer;color:var(--muted);font-size:.95rem;line-height:1;padding:0 .2rem}}
 .badge-chip button:hover{{color:#ff8a3d}}
-.badge-add-row{{display:flex;gap:.5rem;align-items:center}}
+.badge-add-row{{display:flex;gap:.5rem;align-items:stretch}}
 .badge-add-row select, .badge-add-row input{{margin-top:0;flex:1}}
 .badge-add-row button{{margin-top:0;white-space:nowrap}}
 .form-grid{{display:grid;grid-template-columns:1fr 1fr;column-gap:1.2rem}}
