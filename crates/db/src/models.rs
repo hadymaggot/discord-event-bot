@@ -150,6 +150,16 @@ pub struct DueReminder {
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
+pub struct EventRecurrenceRule {
+    pub id: Uuid,
+    pub event_id: Uuid,
+    pub frequency: String,
+    pub weekday: Option<i16>,
+    pub time_minutes: i16,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
 pub struct EventRsvp {
     pub event_id: Uuid,
     pub user_id: i64,

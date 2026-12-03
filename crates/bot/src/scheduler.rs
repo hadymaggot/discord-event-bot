@@ -116,11 +116,37 @@ async fn translate_cached(
 
 /// Events whose recurrence start time has passed: create the next occurrence (clone the
 /// event + reminder tiers with a new start_time), then mark the old occurrence completed.
+/// Events with rows in `event_recurrence_rules` take the minimum next occurrence across all
+/// their rules (so e.g. "every Monday 10:00 AND every Thursday 15:00" interleave correctly);
+/// events without any rules fall back to the legacy single-column `recurrence` behavior.
 async fn advance_recurring_events(pool: &PgPool) -> anyhow::Result<()> {
     let due = db::queries::due_recurring_events(pool).await?;
 
     for event in due {
-        let Some(next_start) = event.recurrence().next_start(event.start_time_utc) else {
+        let rules = db::queries::list_recurrence_rules_for_event(pool, event.id).await?;
+
+        let next_start = if rules.is_empty() {
+            event.recurrence().next_start(event.start_time_utc)
+        } else {
+            let tz = db::queries::get_guild_config(pool, event.guild_id)
+                .await?
+                .map(|c| c.timezone)
+                .unwrap_or_else(|| "UTC".to_string());
+            rules
+                .iter()
+                .filter_map(|rule| {
+                    db::time::next_rule_occurrence(
+                        &rule.frequency,
+                        rule.weekday,
+                        rule.time_minutes,
+                        &tz,
+                        event.start_time_utc,
+                    )
+                })
+                .min()
+        };
+
+        let Some(next_start) = next_start else {
             continue;
         };
 
@@ -143,6 +169,11 @@ async fn advance_recurring_events(pool: &PgPool) -> anyhow::Result<()> {
             &reminder_offsets,
         )
         .await?;
+
+        if !rules.is_empty() {
+            db::queries::clone_recurrence_rules_for_new_event(pool, event.id, next_event.id)
+                .await?;
+        }
 
         tracing::info!(
             "recurring event '{}' advanced: {} -> {}",

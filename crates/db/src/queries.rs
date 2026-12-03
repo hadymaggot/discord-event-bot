@@ -3,8 +3,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::models::{
-    DashboardAdmin, DueReminder, Event, EventReminder, EventTranslation, GuildConfig, RsvpCounts,
-    WebauthnCredentialRow,
+    DashboardAdmin, DueReminder, Event, EventRecurrenceRule, EventReminder, EventTranslation,
+    GuildConfig, RsvpCounts, WebauthnCredentialRow,
 };
 
 // ---------- guild_configs ----------
@@ -146,10 +146,19 @@ pub async fn mark_event_completed(pool: &PgPool, event_id: Uuid) -> sqlx::Result
 }
 
 /// Recurring events whose start time has passed and are still scheduled -- used by the
-/// scheduler to generate the next occurrence.
+/// scheduler to generate the next occurrence. Matches events using either the legacy
+/// single-column `recurrence` or the newer `event_recurrence_rules` table.
 pub async fn due_recurring_events(pool: &PgPool) -> sqlx::Result<Vec<Event>> {
     sqlx::query_as::<_, Event>(
-        "SELECT * FROM events WHERE status = 'scheduled' AND recurrence <> 'none' AND start_time_utc <= now()",
+        r#"
+        SELECT * FROM events
+        WHERE status = 'scheduled'
+          AND start_time_utc <= now()
+          AND (
+            recurrence <> 'none'
+            OR EXISTS (SELECT 1 FROM event_recurrence_rules r WHERE r.event_id = events.id)
+          )
+        "#,
     )
     .fetch_all(pool)
     .await
@@ -236,6 +245,68 @@ pub async fn claim_due_reminders(pool: &PgPool, limit: i64) -> sqlx::Result<Vec<
 
     tx.commit().await?;
     Ok(due)
+}
+
+// ---------- event_recurrence_rules ----------
+
+/// Replaces an event's recurrence rules with the given set, inside one transaction.
+/// Passing an empty slice simply clears all rules for the event.
+pub async fn replace_recurrence_rules(
+    pool: &PgPool,
+    event_id: Uuid,
+    rules: &[(String, Option<i16>, i16)],
+) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+
+    sqlx::query("DELETE FROM event_recurrence_rules WHERE event_id = $1")
+        .bind(event_id)
+        .execute(&mut *tx)
+        .await?;
+
+    for (frequency, weekday, time_minutes) in rules {
+        sqlx::query(
+            "INSERT INTO event_recurrence_rules (event_id, frequency, weekday, time_minutes) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(event_id)
+        .bind(frequency)
+        .bind(weekday)
+        .bind(time_minutes)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn list_recurrence_rules_for_event(
+    pool: &PgPool,
+    event_id: Uuid,
+) -> sqlx::Result<Vec<EventRecurrenceRule>> {
+    sqlx::query_as::<_, EventRecurrenceRule>(
+        "SELECT * FROM event_recurrence_rules WHERE event_id = $1 ORDER BY created_at ASC",
+    )
+    .bind(event_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn clone_recurrence_rules_for_new_event(
+    pool: &PgPool,
+    source_event_id: Uuid,
+    new_event_id: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO event_recurrence_rules (event_id, frequency, weekday, time_minutes)
+        SELECT $2, frequency, weekday, time_minutes FROM event_recurrence_rules WHERE event_id = $1
+        "#,
+    )
+    .bind(source_event_id)
+    .bind(new_event_id)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 // ---------- event_rsvps ----------

@@ -555,8 +555,46 @@ struct EventForm {
     title: String,
     description: String,
     start_time: String,
-    recurrence: String,
+    /// JSON-encoded array of recurrence rules, e.g. `[{"frequency":"weekly","weekday":1,"time_minutes":600}]`.
+    /// Empty string/array means "does not repeat".
+    recurrence_rules: String,
     max_participants: String,
+}
+
+#[derive(Deserialize)]
+struct RecurrenceRuleInput {
+    frequency: String,
+    weekday: Option<i16>,
+    time_minutes: i16,
+}
+
+/// Parses and validates the `recurrence_rules` JSON field. Returns `None` on malformed input
+/// (caller turns that into a 400), or `Some(vec![])` for "does not repeat".
+fn parse_recurrence_rules(raw: &str) -> Option<Vec<(String, Option<i16>, i16)>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Some(Vec::new());
+    }
+    let inputs: Vec<RecurrenceRuleInput> = serde_json::from_str(trimmed).ok()?;
+    let mut rules = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        if !matches!(input.frequency.as_str(), "daily" | "weekly" | "monthly") {
+            return None;
+        }
+        if !(0..1440).contains(&input.time_minutes) {
+            return None;
+        }
+        let weekday = if input.frequency == "weekly" {
+            match input.weekday {
+                Some(w) if (0..=6).contains(&w) => Some(w),
+                _ => return None,
+            }
+        } else {
+            None
+        };
+        rules.push((input.frequency, weekday, input.time_minutes));
+    }
+    Some(rules)
 }
 
 async fn post_event(
@@ -645,17 +683,17 @@ async fn post_event(
         )
             .into_response();
     };
-    if db::models::Recurrence::parse(&form.recurrence).is_none() {
+    let Some(recurrence_rules) = parse_recurrence_rules(&form.recurrence_rules) else {
         return (
             StatusCode::BAD_REQUEST,
             t(
                 lang,
-                "Invalid recurrence value.",
-                "Nilai recurrence tidak valid.",
+                "Invalid recurrence rules.",
+                "Aturan recurrence tidak valid.",
             ),
         )
             .into_response();
-    }
+    };
     let max_participants = form.max_participants.trim().parse::<i32>().ok();
 
     let event = match db::queries::create_event(
@@ -666,7 +704,7 @@ async fn post_event(
         &form.title,
         &form.description,
         start_time_utc,
-        &form.recurrence,
+        "none",
         max_participants,
         &config.default_reminder_minutes,
     )
@@ -682,6 +720,14 @@ async fn post_event(
                 .into_response();
         }
     };
+
+    if !recurrence_rules.is_empty() {
+        if let Err(err) =
+            db::queries::replace_recurrence_rules(&state.pool, event.id, &recurrence_rules).await
+        {
+            tracing::error!("failed to save recurrence rules: {err:?}");
+        }
+    }
 
     match discord_api::post_event_announcement(
         &state.http,

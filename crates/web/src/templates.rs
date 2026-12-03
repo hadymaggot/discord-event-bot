@@ -8,6 +8,263 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Languages bundled by LibreTranslate's default model set -- used both to render the
+/// dropdown options and to look up a display name for a language code already saved in a
+/// guild's config.
+const LANGUAGE_OPTIONS: &[(&str, &str)] = &[
+    ("ar", "Arabic"),
+    ("az", "Azerbaijani"),
+    ("zh", "Chinese"),
+    ("cs", "Czech"),
+    ("nl", "Dutch"),
+    ("en", "English"),
+    ("eo", "Esperanto"),
+    ("fi", "Finnish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("el", "Greek"),
+    ("he", "Hebrew"),
+    ("hi", "Hindi"),
+    ("hu", "Hungarian"),
+    ("id", "Indonesian"),
+    ("ga", "Irish"),
+    ("it", "Italian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("fa", "Persian"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese"),
+    ("ru", "Russian"),
+    ("sk", "Slovak"),
+    ("es", "Spanish"),
+    ("sv", "Swedish"),
+    ("tr", "Turkish"),
+    ("uk", "Ukrainian"),
+    ("vi", "Vietnamese"),
+];
+
+fn language_name(code: &str) -> String {
+    LANGUAGE_OPTIONS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, n)| n.to_string())
+        .unwrap_or_else(|| code.to_string())
+}
+
+/// Common reminder offsets (minutes before an event) offered as presets; an admin can still
+/// add any other custom minute value through the free-entry input next to the dropdown.
+const REMINDER_PRESETS: &[i64] = &[0, 5, 10, 15, 30, 60, 180, 1440, 2880, 10080];
+
+fn reminder_label(lang: Lang, minutes: i64) -> String {
+    if minutes == 0 {
+        return t(lang, "At start", "Saat mulai").to_string();
+    }
+    if minutes % 10080 == 0 {
+        return format!(
+            "{} {}",
+            minutes / 10080,
+            t(lang, "week(s) before", "minggu sebelumnya")
+        );
+    }
+    if minutes % 1440 == 0 {
+        return format!(
+            "{} {}",
+            minutes / 1440,
+            t(lang, "day(s) before", "hari sebelumnya")
+        );
+    }
+    if minutes % 60 == 0 {
+        return format!(
+            "{} {}",
+            minutes / 60,
+            t(lang, "hour(s) before", "jam sebelumnya")
+        );
+    }
+    format!(
+        "{minutes} {}",
+        t(lang, "minute(s) before", "menit sebelumnya")
+    )
+}
+
+/// Small Discord-markdown formatting toolbar (Bold/Italic/Underline/Strikethrough, plus
+/// bullet/numbered list for multi-line fields) shown above a text input/textarea. Wraps the
+/// current text selection in the target field with markdown syntax client-side -- the stored
+/// value stays plain markdown text, matching what Discord's embed renderer actually supports.
+fn format_toolbar(lang: Lang, target_id: &str, include_lists: bool) -> String {
+    let list_buttons = if include_lists {
+        format!(
+            r#"<button type="button" class="btn toolbar-btn" onclick="applyListPrefix('{target_id}', false)" title="{bullet_title}">&bull;</button>
+<button type="button" class="btn toolbar-btn" onclick="applyListPrefix('{target_id}', true)" title="{numbered_title}">1.</button>"#,
+            bullet_title = t(lang, "Bullet list", "Bullet list"),
+            numbered_title = t(lang, "Numbered list", "Daftar bernomor"),
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<div class="format-toolbar">
+<button type="button" class="btn toolbar-btn" onclick="wrapSelection('{target_id}', '**', '**')" title="{bold_title}"><b>B</b></button>
+<button type="button" class="btn toolbar-btn" onclick="wrapSelection('{target_id}', '*', '*')" title="{italic_title}"><i>I</i></button>
+<button type="button" class="btn toolbar-btn" onclick="wrapSelection('{target_id}', '__', '__')" title="{underline_title}"><u>U</u></button>
+<button type="button" class="btn toolbar-btn" onclick="wrapSelection('{target_id}', '~~', '~~')" title="{strike_title}"><s>S</s></button>
+{list_buttons}
+</div>"#,
+        bold_title = t(lang, "Bold", "Tebal"),
+        italic_title = t(lang, "Italic", "Miring"),
+        underline_title = t(lang, "Underline", "Garis bawah"),
+        strike_title = t(lang, "Strikethrough", "Coret"),
+    )
+}
+
+/// Renders the language multiselect used for the translation-languages setting: a dropdown
+/// of LibreTranslate-supported codes plus the selections rendered as removable badge chips,
+/// backed by a hidden input of the same `field_id` so the existing comma-separated form
+/// parsing on the server stays unchanged.
+fn language_badge_field(lang: Lang, field_id: &str, selected_codes: &[String]) -> String {
+    let initial_items: Vec<(String, String)> = selected_codes
+        .iter()
+        .map(|c| (c.clone(), format!("{c} — {}", language_name(c))))
+        .collect();
+    let options: String = LANGUAGE_OPTIONS
+        .iter()
+        .map(|(code, name)| format!(r#"<option value="{code}">{code} — {name}</option>"#))
+        .collect();
+
+    format!(
+        r#"<div class="badge-field">
+<div id="{field_id}-list" class="badge-list"></div>
+<input type="hidden" id="{field_id}-hidden" name="{field_id}">
+<select onchange="if(this.value){{ addBadgeField('{field_id}', this.value, this.options[this.selectedIndex].text); this.value=''; }}">
+<option value="">{placeholder}</option>
+{options}
+</select>
+</div>
+<script>initBadgeField('{field_id}', {initial_json});</script>"#,
+        placeholder = t(lang, "(add a language)", "(tambah bahasa)"),
+        initial_json = badge_items_json(&initial_items),
+    )
+}
+
+/// Renders the reminder-minutes multiselect: a dropdown of common presets plus a free-entry
+/// number input for any custom offset, both adding to the same badge-chip list, backed by a
+/// hidden input of the same `field_id`.
+fn reminder_badge_field(lang: Lang, field_id: &str, selected_minutes: &[i32]) -> String {
+    let initial_items: Vec<(String, String)> = selected_minutes
+        .iter()
+        .map(|m| (m.to_string(), reminder_label(lang, *m as i64)))
+        .collect();
+    let preset_options: String = REMINDER_PRESETS
+        .iter()
+        .map(|m| {
+            format!(
+                r#"<option value="{m}">{}</option>"#,
+                reminder_label(lang, *m)
+            )
+        })
+        .collect();
+
+    format!(
+        r#"<div class="badge-field">
+<div id="{field_id}-list" class="badge-list"></div>
+<input type="hidden" id="{field_id}-hidden" name="{field_id}">
+<div class="badge-add-row">
+<select onchange="if(this.value){{ addBadgeField('{field_id}', this.value, this.options[this.selectedIndex].text); this.value=''; }}">
+<option value="">{preset_placeholder}</option>
+{preset_options}
+</select>
+<input type="number" id="{field_id}-custom" min="0" placeholder="{custom_placeholder}">
+<button type="button" onclick="var inp=document.getElementById('{field_id}-custom'); var v=inp.value; if(v){{ addBadgeField('{field_id}', v, v + ' {minutes_suffix}'); inp.value=''; }}">{add_label}</button>
+</div>
+</div>
+<script>initBadgeField('{field_id}', {initial_json});</script>"#,
+        preset_placeholder = t(lang, "(add a preset)", "(tambah preset)"),
+        custom_placeholder = t(lang, "custom minutes", "menit custom"),
+        minutes_suffix = t(lang, "minute(s) before", "menit sebelumnya"),
+        add_label = t(lang, "Add", "Tambah"),
+        initial_json = badge_items_json(&initial_items),
+    )
+}
+
+/// JSON-encodes a list of (value, label) badge entries for the inline `initBadgeField` call,
+/// escaping only what's needed to sit safely inside a `<script>` block (JSON's own quoting
+/// handles the rest; `</script>` inside a value is the one sequence that would otherwise
+/// break out of the tag).
+fn badge_items_json(items: &[(String, String)]) -> String {
+    let body = items
+        .iter()
+        .map(|(value, label)| {
+            format!(
+                r#"{{"value":{},"label":{}}}"#,
+                serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string()),
+                serde_json::to_string(label).unwrap_or_else(|_| "\"\"".to_string()),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{body}]").replace("</script", "<\\/script")
+}
+
+/// Renders the recurrence rule-builder for the event form: an "add row" (frequency, weekday
+/// -- only shown when weekly, time) plus the accumulated rules as removable badge chips, all
+/// backed by a hidden input holding a JSON array of `{frequency, weekday, time_minutes}`
+/// objects (parsed server-side in `routes::parse_recurrence_rules`). An event can have zero
+/// rules (does not repeat) or several (e.g. every Monday 10:00 AND every Thursday 15:00).
+fn recurrence_rule_field(lang: Lang) -> String {
+    let weekday_names = [
+        t(lang, "Sunday", "Minggu"),
+        t(lang, "Monday", "Senin"),
+        t(lang, "Tuesday", "Selasa"),
+        t(lang, "Wednesday", "Rabu"),
+        t(lang, "Thursday", "Kamis"),
+        t(lang, "Friday", "Jumat"),
+        t(lang, "Saturday", "Sabtu"),
+    ];
+    let weekday_options: String = weekday_names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let selected = if i == 1 { " selected" } else { "" };
+            format!(r#"<option value="{i}"{selected}>{name}</option>"#)
+        })
+        .collect();
+    let weekday_json = weekday_names
+        .iter()
+        .map(|n| serde_json::to_string(n).unwrap_or_else(|_| "\"\"".to_string()))
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let freq_daily = t(lang, "Daily", "Harian");
+    let freq_weekly = t(lang, "Weekly", "Mingguan");
+    let freq_monthly = t(lang, "Monthly", "Bulanan");
+    let labels_json = format!(
+        r#"{{"freq":{{"daily":{},"weekly":{},"monthly":{}}},"weekday":[{weekday_json}]}}"#,
+        serde_json::to_string(freq_daily).unwrap_or_else(|_| "\"\"".to_string()),
+        serde_json::to_string(freq_weekly).unwrap_or_else(|_| "\"\"".to_string()),
+        serde_json::to_string(freq_monthly).unwrap_or_else(|_| "\"\"".to_string()),
+    );
+
+    format!(
+        r#"<div class="badge-field">
+<div id="recurrence_rules-list" class="badge-list"></div>
+<input type="hidden" id="recurrence_rules-hidden" name="recurrence_rules">
+<div class="badge-add-row">
+<select id="recurrence_rules-freq" onchange="toggleRecurrenceWeekday()">
+<option value="daily">{freq_daily}</option>
+<option value="weekly" selected>{freq_weekly}</option>
+<option value="monthly">{freq_monthly}</option>
+</select>
+<select id="recurrence_rules-weekday">
+{weekday_options}
+</select>
+<input type="time" id="recurrence_rules-time" value="09:00">
+<button type="button" onclick="addRecurrenceRule()">{add_label}</button>
+</div>
+</div>
+<script>initRecurrenceRules([], {labels_json});</script>"#,
+        add_label = t(lang, "Add", "Tambah"),
+    )
+}
+
 fn login_js() -> &'static str {
     r#"
 function b64urlToBytes(b64url) {
@@ -266,12 +523,141 @@ th{{font-family:var(--mono);font-size:.7rem;letter-spacing:.06em;text-transform:
 .footer-content{{display:inline-block;padding:.2rem .9rem;color:var(--text);background-color:rgba(18,18,18,.35);border:1px solid rgba(122,197,90,.25);border-radius:999px;backdrop-filter:blur(10px) saturate(140%);pointer-events:auto}}
 .footer-content p{{margin:0}}
 .glow-text{{color:var(--primary);text-shadow:0 0 5px var(--primary)}}
+.badge-field{{margin-top:.4rem}}
+.badge-list{{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:.5rem}}
+.badge-list:empty{{margin-bottom:0}}
+.badge-chip{{display:inline-flex;align-items:center;gap:.35rem;background:rgba(122,197,90,.14);border:1px solid rgba(122,197,90,.4);color:var(--text);border-radius:999px;padding:.25rem .4rem .25rem .7rem;font-family:var(--mono);font-size:.78rem}}
+.badge-chip button{{all:unset;cursor:pointer;color:var(--muted);font-size:.95rem;line-height:1;padding:0 .2rem}}
+.badge-chip button:hover{{color:#ff8a3d}}
+.badge-add-row{{display:flex;gap:.5rem;align-items:center}}
+.badge-add-row select, .badge-add-row input{{margin-top:0;flex:1}}
+.badge-add-row button{{margin-top:0;white-space:nowrap}}
+.form-grid{{display:grid;grid-template-columns:1fr 1fr;column-gap:1.2rem}}
+.form-grid .field-wide{{grid-column:1 / -1}}
+@media (max-width: 560px){{.form-grid{{grid-template-columns:1fr}}}}
+.format-toolbar{{display:flex;gap:.3rem;margin-top:.5rem;flex-wrap:wrap}}
+.toolbar-btn{{margin-top:0;padding:.25rem .55rem;font-size:.78rem;line-height:1;min-width:1.9rem;text-align:center}}
 </style>
 <script>
 function toggleFit(id, btn) {{
   var el = document.getElementById(id);
-  var open = el.classList.toggle('open');
-  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  var willOpen = !el.classList.contains('open');
+  var group = btn.closest('.guild-actions') || document;
+  group.querySelectorAll('.toggle-btn').forEach(function (b) {{
+    if (b === btn) return;
+    var otherId = b.getAttribute('data-target');
+    var other = otherId ? document.getElementById(otherId) : null;
+    if (other) other.classList.remove('open');
+    b.setAttribute('aria-expanded', 'false');
+  }});
+  el.classList.toggle('open', willOpen);
+  btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+}}
+var badgeFields = {{}};
+function initBadgeField(id, initial) {{
+  badgeFields[id] = initial.slice();
+  renderBadgeField(id);
+}}
+function renderBadgeField(id) {{
+  var list = document.getElementById(id + '-list');
+  var hidden = document.getElementById(id + '-hidden');
+  var items = badgeFields[id];
+  list.innerHTML = items.map(function (it) {{
+    return '<span class="badge-chip">' + escapeHtml(it.label) +
+      '<button type="button" onclick="removeBadgeField(\'' + id + '\',\'' + it.value.replace(/'/g, "\\'") + '\')" aria-label="Remove">&times;</button></span>';
+  }}).join('');
+  hidden.value = items.map(function (it) {{ return it.value; }}).join(',');
+}}
+function addBadgeField(id, value, label) {{
+  value = (value || '').trim();
+  if (!value) return;
+  var items = badgeFields[id];
+  if (items.some(function (it) {{ return it.value === value; }})) return;
+  items.push({{ value: value, label: label || value }});
+  renderBadgeField(id);
+}}
+function removeBadgeField(id, value) {{
+  badgeFields[id] = badgeFields[id].filter(function (it) {{ return it.value !== value; }});
+  renderBadgeField(id);
+}}
+function escapeHtml(s) {{
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}}
+function wrapSelection(id, before, after) {{
+  var el = document.getElementById(id);
+  var start = el.selectionStart, end = el.selectionEnd;
+  var val = el.value;
+  var selected = val.slice(start, end);
+  var inserted = before + selected + after;
+  el.value = val.slice(0, start) + inserted + val.slice(end);
+  el.focus();
+  var cursor = selected ? start + inserted.length : start + before.length;
+  el.setSelectionRange(cursor, cursor);
+}}
+function applyListPrefix(id, ordered) {{
+  var el = document.getElementById(id);
+  var start = el.selectionStart, end = el.selectionEnd;
+  var val = el.value;
+  var lineStart = val.lastIndexOf('\n', start - 1) + 1;
+  var lineEnd = val.indexOf('\n', end);
+  if (lineEnd === -1) lineEnd = val.length;
+  var n = 1;
+  var newBlock = val.slice(lineStart, lineEnd).split('\n').map(function (line) {{
+    return (ordered ? (n++) + '. ' : '- ') + line;
+  }}).join('\n');
+  el.value = val.slice(0, lineStart) + newBlock + val.slice(lineEnd);
+  el.focus();
+  var cursor = lineStart + newBlock.length;
+  el.setSelectionRange(cursor, cursor);
+}}
+var recurrenceRules = [];
+var recurrenceLabels = {{ freq: {{}}, weekday: [] }};
+function initRecurrenceRules(initial, labels) {{
+  recurrenceRules = initial.slice();
+  recurrenceLabels = labels;
+  renderRecurrenceRules();
+  toggleRecurrenceWeekday();
+}}
+function toggleRecurrenceWeekday() {{
+  var freq = document.getElementById('recurrence_rules-freq').value;
+  document.getElementById('recurrence_rules-weekday').style.display = freq === 'weekly' ? '' : 'none';
+}}
+function recurrenceRuleLabel(rule) {{
+  var h = String(Math.floor(rule.time_minutes / 60)).padStart(2, '0');
+  var m = String(rule.time_minutes % 60).padStart(2, '0');
+  var freqLabel = recurrenceLabels.freq[rule.frequency] || rule.frequency;
+  if (rule.frequency === 'weekly') {{
+    var dayLabel = recurrenceLabels.weekday[rule.weekday] || '';
+    return freqLabel + ' · ' + dayLabel + ' · ' + h + ':' + m;
+  }}
+  return freqLabel + ' · ' + h + ':' + m;
+}}
+function renderRecurrenceRules() {{
+  var list = document.getElementById('recurrence_rules-list');
+  var hidden = document.getElementById('recurrence_rules-hidden');
+  if (!list || !hidden) return;
+  list.innerHTML = recurrenceRules.map(function (rule, idx) {{
+    return '<span class="badge-chip">' + escapeHtml(recurrenceRuleLabel(rule)) +
+      '<button type="button" onclick="removeRecurrenceRule(' + idx + ')" aria-label="Remove">&times;</button></span>';
+  }}).join('');
+  hidden.value = recurrenceRules.length ? JSON.stringify(recurrenceRules) : '';
+}}
+function addRecurrenceRule() {{
+  var freq = document.getElementById('recurrence_rules-freq').value;
+  var timeVal = document.getElementById('recurrence_rules-time').value;
+  if (!timeVal) return;
+  var parts = timeVal.split(':');
+  var timeMinutes = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+  var weekday = null;
+  if (freq === 'weekly') {{
+    weekday = parseInt(document.getElementById('recurrence_rules-weekday').value, 10);
+  }}
+  recurrenceRules.push({{ frequency: freq, weekday: weekday, time_minutes: timeMinutes }});
+  renderRecurrenceRules();
+}}
+function removeRecurrenceRule(idx) {{
+  recurrenceRules.splice(idx, 1);
+  renderRecurrenceRules();
 }}
 </script>
 </head>
@@ -667,18 +1053,18 @@ pub fn page_guild(
     let timezone = config
         .map(|c| c.timezone.clone())
         .unwrap_or_else(|| "Asia/Jakarta".to_string());
-    let reminders = config
-        .map(|c| {
-            c.default_reminder_minutes
-                .iter()
-                .map(|m| m.to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        })
-        .unwrap_or_else(|| "1440,60,10,0".to_string());
-    let translate_languages = config
-        .map(|c| c.translate_languages.join(","))
+    let reminder_minutes: Vec<i32> = config
+        .map(|c| c.default_reminder_minutes.clone())
+        .unwrap_or_else(|| db::time::DEFAULT_REMINDER_MINUTES.to_vec());
+    let translate_language_codes: Vec<String> = config
+        .map(|c| c.translate_languages.clone())
         .unwrap_or_default();
+    let reminders_field = reminder_badge_field(lang, "default_reminder_minutes", &reminder_minutes);
+    let translate_field =
+        language_badge_field(lang, "translate_languages", &translate_language_codes);
+    let title_toolbar = format_toolbar(lang, "event-title", false);
+    let description_toolbar = format_toolbar(lang, "event-description", true);
+    let recurrence_field = recurrence_rule_field(lang);
 
     let role_options = format!(
         r#"<option value="">{}</option>{}"#,
@@ -738,58 +1124,69 @@ pub fn page_guild(
 <h1>{guild_name_esc}</h1>
 </div>
 <div class="guild-actions">
-<button type="button" class="btn toggle-btn" aria-expanded="false" onclick="toggleFit('settings-panel', this)">&gt;_ {settings_heading}</button>
-<button type="button" class="btn toggle-btn" aria-expanded="false" onclick="toggleFit('event-panel', this)">&gt;_ {new_event_heading}</button>
+<button type="button" class="btn toggle-btn" data-target="settings-panel" aria-expanded="false" onclick="toggleFit('settings-panel', this)">&gt;_ {settings_heading}</button>
+<button type="button" class="btn toggle-btn" data-target="event-panel" aria-expanded="false" onclick="toggleFit('event-panel', this)">&gt;_ {new_event_heading}</button>
 </div>
 </div>
 <div id="settings-panel" class="collapsible">
-<form method="post" action="/guild/{guild_id}/config">
+<form method="post" action="/guild/{guild_id}/config" onsubmit="if(document.getElementById('default_reminder_minutes-hidden').value.trim()===''){{ alert('{reminders_required_msg}'); return false; }} return true;">
+<div class="form-grid">
+<div class="field">
 <label>{announce_label}</label>
 <select name="announce_channel_id" required>
 <option value="">{choose_channel}</option>
 {channel_options}
 </select>
-
+</div>
+<div class="field">
 <label>{role_label}</label>
 <select name="mention_role_id">
 {role_options}
 </select>
-
+</div>
+<div class="field">
 <label>{timezone_label}</label>
 <input type="text" name="timezone" value="{timezone_esc}" required>
-
+</div>
+<div class="field field-wide">
 <label>{reminders_label}</label>
-<input type="text" name="default_reminder_minutes" value="{reminders_esc}" required>
-
+{reminders_field}
+</div>
+<div class="field field-wide">
 <label>{translate_label}</label>
-<input type="text" name="translate_languages" value="{translate_languages_esc}" placeholder="en,ja">
-
+{translate_field}
+</div>
+</div>
 <button type="submit">{save_settings}</button>
 </form>
 </div>
 
 <div id="event-panel" class="collapsible">
 <form method="post" action="/guild/{guild_id}/events">
+<div class="form-grid">
+<div class="field">
 <label>{title_label}</label>
-<input type="text" name="title" required>
-
-<label>{description_label}</label>
-<textarea name="description" rows="3"></textarea>
-
+{title_toolbar}
+<input type="text" id="event-title" name="title" required>
+</div>
+<div class="field">
 <label>{start_time_label}</label>
-<input type="text" name="start_time" placeholder="2026-12-05 20:00" required>
-
-<label>{recurrence_label}</label>
-<select name="recurrence">
-<option value="none">{recurrence_none}</option>
-<option value="daily">{recurrence_daily}</option>
-<option value="weekly">{recurrence_weekly}</option>
-<option value="monthly">{recurrence_monthly}</option>
-</select>
-
+<input type="datetime-local" name="start_time" required>
+</div>
+<div class="field">
 <label>{max_participants_label}</label>
 <input type="number" name="max_participants" min="1">
-
+</div>
+<div class="field field-wide">
+<label>{recurrence_label}</label>
+{recurrence_field}
+</div>
+<div class="field field-wide">
+<label>{description_label}</label>
+{description_toolbar}
+<textarea id="event-description" name="description" rows="3"></textarea>
+</div>
+</div>
 <button type="submit">{create_event}</button>
 </form>
 </div>
@@ -807,32 +1204,47 @@ pub fn page_guild(
             announce_label = t(lang, "Announcement Channel", "Channel Pengumuman"),
             choose_channel = t(lang, "(choose a channel)", "(pilih channel)"),
             channel_options = select_options(channels, announce_selected),
-            role_label = t(lang, "Role to mention (optional)", "Role yang di-mention (opsional)"),
-            timezone_label = t(lang, "Timezone (IANA name, e.g. Asia/Jakarta)", "Timezone (nama IANA, contoh: Asia/Jakarta)"),
+            role_label = t(
+                lang,
+                "Role to mention (optional)",
+                "Role yang di-mention (opsional)"
+            ),
+            timezone_label = t(
+                lang,
+                "Timezone (IANA name, e.g. Asia/Jakarta)",
+                "Timezone (nama IANA, contoh: Asia/Jakarta)"
+            ),
             timezone_esc = esc(&timezone),
-            reminders_label = t(lang, "Default reminders (minutes, comma-separated)", "Reminder default (menit, pisah koma)"),
-            reminders_esc = esc(&reminders),
+            reminders_label = t(lang, "Default reminders", "Reminder default"),
+            reminders_required_msg = t(
+                lang,
+                "Add at least one reminder.",
+                "Tambahkan minimal satu reminder.",
+            ),
             translate_label = t(
                 lang,
-                "Announcement translation languages (language codes, comma-separated, leave empty if not needed)",
-                "Bahasa terjemahan pengumuman (kode bahasa, pisah koma, kosongkan jika tidak perlu)",
+                "Announcement translation languages (leave empty if not needed)",
+                "Bahasa terjemahan pengumuman (kosongkan jika tidak perlu)",
             ),
-            translate_languages_esc = esc(&translate_languages),
             save_settings = t(lang, "Save Settings", "Simpan Pengaturan"),
             new_event_heading = t(lang, "Create New Event", "Buat Event Baru"),
             title_label = t(lang, "Title", "Judul"),
             description_label = t(lang, "Description", "Deskripsi"),
             start_time_label = t(
                 lang,
-                "Start time (YYYY-MM-DD HH:MM, in the server timezone above)",
-                "Waktu Mulai (YYYY-MM-DD HH:MM, sesuai timezone server di atas)",
+                "Start time (server timezone above)",
+                "Waktu Mulai (sesuai timezone server di atas)",
             ),
-            recurrence_label = t(lang, "Recurrence", "Berulang"),
-            recurrence_none = t(lang, "No recurrence", "Tidak berulang"),
-            recurrence_daily = t(lang, "Daily", "Harian"),
-            recurrence_weekly = t(lang, "Weekly", "Mingguan"),
-            recurrence_monthly = t(lang, "Monthly", "Bulanan"),
-            max_participants_label = t(lang, "Max participants (optional)", "Maksimal peserta (opsional)"),
+            recurrence_label = t(
+                lang,
+                "Recurrence rules (optional, add one or more)",
+                "Aturan berulang (opsional, bisa lebih dari satu)"
+            ),
+            max_participants_label = t(
+                lang,
+                "Max participants (optional)",
+                "Maksimal peserta (opsional)"
+            ),
             create_event = t(lang, "Create Event", "Buat Event"),
             scheduled_heading = t(lang, "Scheduled Events", "Event Terjadwal"),
             col_title = t(lang, "Title", "Judul"),
