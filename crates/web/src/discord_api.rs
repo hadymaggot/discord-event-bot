@@ -59,7 +59,10 @@ pub async fn fetch_current_user(
 struct RawUserGuild {
     id: String,
     name: String,
+    icon: Option<String>,
+    owner: bool,
     permissions: String,
+    approximate_member_count: Option<u64>,
 }
 
 const PERMISSION_ADMINISTRATOR: u64 = 0x8;
@@ -77,8 +80,9 @@ pub async fn fetch_manageable_guilds(
     access_token: &str,
     bot_token: &str,
 ) -> anyhow::Result<Vec<crate::auth::ManagedGuild>> {
+    // with_counts=true menambahkan approximate_member_count di response, tanpa request tambahan.
     let user_guilds: Vec<RawUserGuild> = http
-        .get(format!("{API_BASE}/users/@me/guilds"))
+        .get(format!("{API_BASE}/users/@me/guilds?with_counts=true"))
         .bearer_auth(access_token)
         .send()
         .await?
@@ -94,7 +98,13 @@ pub async fn fetch_manageable_guilds(
         .filter_map(|g| {
             let id: u64 = g.id.parse().ok()?;
             if bot_guild_ids.contains(&id) {
-                Some(crate::auth::ManagedGuild { id, name: g.name })
+                Some(crate::auth::ManagedGuild {
+                    id,
+                    name: g.name,
+                    icon: g.icon,
+                    owner: g.owner,
+                    member_count: g.approximate_member_count,
+                })
             } else {
                 None
             }

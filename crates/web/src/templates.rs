@@ -12,10 +12,18 @@ pub fn esc(input: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn layout(lang: Lang, title: &str, body: &str) -> String {
+fn layout(lang: Lang, title: &str, body: &str, show_logout: bool) -> String {
     let en_current = if lang == Lang::En { r#" aria-current="page""# } else { "" };
     let id_current = if lang == Lang::Id { r#" aria-current="page""# } else { "" };
     let back_label = t(lang, "Server List", "Daftar Server");
+    let logout_btn = if show_logout {
+        format!(
+            r#"<a href="/logout" class="btn btn-sm">{}</a>"#,
+            t(lang, "Log out", "Keluar")
+        )
+    } else {
+        String::new()
+    };
 
     format!(
         r#"<!DOCTYPE html>
@@ -44,12 +52,14 @@ a:hover{{text-decoration:underline}}
 .topbar{{display:flex;align-items:center;gap:1rem;padding:1rem 1.4rem;font-family:var(--mono);font-size:.82rem;max-width:880px;margin:0 auto}}
 .topbar a{{color:var(--muted)}}
 .topbar a:hover{{color:var(--primary)}}
-.tb-lang{{margin-left:auto;display:inline-flex;align-items:center;gap:.5rem}}
+.tb-right{{margin-left:auto;display:inline-flex;align-items:center;gap:1rem}}
+.tb-lang{{display:inline-flex;align-items:center;gap:.5rem}}
 .tb-lang img{{vertical-align:-3px;border-radius:2px;display:block}}
 .tb-lang a{{line-height:0}}
 .tb-lang a[aria-current]{{opacity:1}}
 .tb-lang a:not([aria-current]){{opacity:.55}}
 .tb-lang a:hover{{opacity:1}}
+.btn-sm{{margin-top:0;padding:.35rem .85rem;font-size:.75rem}}
 .wrap{{max-width:880px;margin:0 auto;padding:0 1.2rem}}
 .card{{
   background:linear-gradient(180deg,rgba(24,28,24,.84),rgba(16,16,16,.86));
@@ -79,15 +89,21 @@ table{{width:100%;border-collapse:collapse;margin-top:.6rem;font-size:.88rem}}
 th, td{{text-align:left;padding:.6rem .4rem;border-bottom:1px solid var(--line)}}
 th{{font-family:var(--mono);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}}
 .muted{{color:var(--muted);font-size:.85rem}}
+.mono{{font-family:var(--mono)}}
+.guild-icon-fallback{{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(122,197,90,.15);color:var(--primary);font-family:var(--mono);font-size:.75rem;font-weight:700}}
+table td{{vertical-align:middle}}
 .brand{{display:flex;align-items:center;gap:.5rem;font-family:var(--mono);font-size:.78rem;color:var(--secondary);opacity:.9;margin:0 0 .9rem}}
 </style>
 </head>
 <body>
 <header class="topbar">
 <a href="/">&larr; {back_label}</a>
+<span class="tb-right">
 <span class="tb-lang">
 <a href="/lang/en" hreflang="en" lang="en" title="English"{en_current}><img src="https://flagcdn.com/gb.svg" width="20" alt="English"></a>
 <a href="/lang/id" hreflang="id" lang="id" title="Indonesia"{id_current}><img src="https://flagcdn.com/id.svg" width="20" alt="Indonesia"></a>
+</span>
+{logout_btn}
 </span>
 </header>
 <main class="wrap">
@@ -119,6 +135,7 @@ pub fn page_login(lang: Lang) -> String {
 <a href="/login"><button type="button">{cta}</button></a>
 </div>"#
         ),
+        false,
     )
 }
 
@@ -133,11 +150,60 @@ pub fn page_home(lang: Lang, username: &str, guilds: &[ManagedGuild]) -> String 
             )
         )
     } else {
-        guilds
+        let owner_label = t(lang, "Owner", "Pemilik");
+        let admin_label = t(lang, "Admin", "Admin");
+        let manage_label = t(lang, "Manage", "Kelola");
+
+        let body_rows = guilds
             .iter()
-            .map(|g| format!(r#"<li><a href="/guild/{}">{}</a></li>"#, g.id, esc(&g.name)))
+            .map(|g| {
+                let icon_html = match &g.icon {
+                    Some(hash) => format!(
+                        r#"<img src="https://cdn.discordapp.com/icons/{}/{}.webp?size=64" width="28" height="28" alt="" style="border-radius:50%;display:block">"#,
+                        g.id, hash
+                    ),
+                    None => {
+                        let initial = g.name.chars().next().unwrap_or('#').to_uppercase().to_string();
+                        format!(r#"<span class="guild-icon-fallback">{}</span>"#, esc(&initial))
+                    }
+                };
+                let member_count = g.member_count.map(|n| n.to_string()).unwrap_or_else(|| "—".to_string());
+                let role_label = if g.owner { owner_label } else { admin_label };
+
+                format!(
+                    r#"<tr>
+<td>{icon_html}</td>
+<td>{}</td>
+<td class="mono muted">{}</td>
+<td>{member_count}</td>
+<td>{role_label}</td>
+<td><a href="/guild/{}" class="btn btn-sm">{manage_label}</a></td>
+</tr>"#,
+                    esc(&g.name),
+                    g.id,
+                    g.id,
+                )
+            })
             .collect::<Vec<_>>()
-            .join("\n")
+            .join("\n");
+
+        format!(
+            r#"<table>
+<thead><tr>
+<th></th>
+<th>{name_label}</th>
+<th>{id_label}</th>
+<th>{member_label}</th>
+<th>{role_label_head}</th>
+<th></th>
+</tr></thead>
+<tbody>{body_rows}</tbody>
+</table>"#,
+            name_label = t(lang, "Server", "Server"),
+            id_label = t(lang, "Server ID", "ID Server"),
+            member_label = t(lang, "Members", "Anggota"),
+            role_label_head = t(lang, "Your Role", "Peran Kamu"),
+        )
     };
 
     layout(
@@ -146,15 +212,14 @@ pub fn page_home(lang: Lang, username: &str, guilds: &[ManagedGuild]) -> String 
         &format!(
             r#"<div class="card">
 <h1>{} {}</h1>
-<p class="muted"><a href="/logout">{}</a></p>
 <h2>{}</h2>
-<ul>{rows}</ul>
+{rows}
 </div>"#,
             t(lang, "Hello,", "Halo,"),
             esc(username),
-            t(lang, "Log out", "Keluar"),
             t(lang, "Servers you manage", "Server yang kamu kelola"),
         ),
+        true,
     )
 }
 
@@ -349,5 +414,6 @@ pub fn page_guild(
             col_start = t(lang, "Start Time", "Waktu Mulai"),
             col_rsvp = "RSVP",
         ),
+        true,
     )
 }

@@ -8,6 +8,9 @@ pub const SESSION_COOKIE: &str = "ebot_session";
 pub struct ManagedGuild {
     pub id: u64,
     pub name: String,
+    pub icon: Option<String>,
+    pub owner: bool,
+    pub member_count: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
