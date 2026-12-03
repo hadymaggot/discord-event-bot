@@ -66,6 +66,10 @@ docker compose up --build
    izin minimal (View Channel, Send Messages, Embed Links, Manage Events jika
    perlu sinkron Scheduled Events). Tautan yang dihasilkan di sinilah yang
    dibagikan untuk meng-install bot ke server lain.
+7. Catat Discord user ID Anda sendiri (aktifkan Developer Mode di Discord
+   lalu klik kanan nama Anda → **Copy User ID**) untuk diisi ke
+   `OWNER_DISCORD_ID` di `.env` — akun inilah yang jadi pemilik/super admin
+   dashboard.
 
 #### 2. Isi `.env`
 
@@ -138,12 +142,26 @@ diterapkan otomatis saat `bot`/`web` start.
 
 #### Dashboard web
 
-Buka `WEB_BASE_URL` Anda → **Sign in with Discord**. Server yang tampil
-adalah server tempat Anda punya izin Manage Server/Administrator **dan**
-bot sudah terpasang di sana. Dari situ Anda bisa mengubah pengaturan server
-dan membuat/membatalkan event tanpa mengetik slash command. Bahasa
-antarmuka bisa diganti EN/ID lewat ikon bendera di pojok kanan atas,
-tersimpan di cookie preferensi (bukan cookie sesi login).
+Buka `WEB_BASE_URL` Anda. Halaman login mengutamakan **passkey** (WebAuthn) —
+kalau perangkat Anda belum punya passkey terdaftar, tombol "Minta akses lewat
+Discord" baru muncul setelah login passkey gagal/dibatalkan. Login lewat
+Discord hanya berfungsi sebagai jalur permintaan akses: akun yang Discord
+user ID-nya cocok dengan `OWNER_DISCORD_ID` di `.env` otomatis jadi pemilik
+(super admin) dan langsung disetujui; akun lain masuk status "menunggu
+persetujuan" sampai pemilik menyetujuinya lewat `/admin/approvals` (pemilik
+mendapat notifikasi DM dari bot saat ada permintaan baru, dan pemohon
+mendapat DM saat disetujui — status disetujui/dicabut berlaku seketika,
+tanpa perlu login ulang). Setelah disetujui, admin bisa mendaftarkan
+passkey-nya sendiri di `/passkey/setup` supaya login berikutnya tidak perlu
+lewat Discord lagi (passkey tidak bisa "diberikan" dari sisi server — murni
+kredensial di perangkat masing-masing).
+
+Server yang tampil di dashboard adalah server tempat Anda punya izin Manage
+Server/Administrator **dan** bot sudah terpasang di sana. Dari situ Anda
+bisa mengubah pengaturan server dan membuat/membatalkan event tanpa
+mengetik slash command. Bahasa antarmuka bisa diganti EN/ID lewat ikon
+bendera di pojok kanan atas, tersimpan di cookie preferensi (bukan cookie
+sesi login).
 
 #### Fitur translator
 
@@ -168,6 +186,14 @@ tidak diterjemahkan ulang.
   pengaturan, buat/batalkan event) mengecek ulang izin Manage
   Server/Administrator langsung ke Discord, bukan memakai cache dari saat
   login — pencabutan role admin berlaku seketika.
+- **Gerbang persetujuan admin**: akun dashboard tidak bisa melihat atau
+  mengelola apa pun sampai pemilik (`OWNER_DISCORD_ID`) menyetujuinya lewat
+  `/admin/approvals`; status persetujuan dicek ulang di setiap request
+  (tidak di-cache di sesi), jadi pencabutan akses berlaku seketika dan juga
+  memaksa logout sesi aktif admin tersebut.
+- **Passkey terikat ke perangkat**: passkey hanya bisa didaftarkan oleh
+  admin yang sudah disetujui untuk akunnya sendiri, tidak bisa diberikan
+  dari jarak jauh oleh siapa pun.
 - **Cookie sesi aman**: `HttpOnly`, `SameSite=Lax` (mitigasi CSRF dasar),
   dan `Secure` di produksi (`COOKIE_SECURE=true`, default).
 - **Prinsip least privilege**: bot hanya meminta Gateway Intent `GUILDS`,
@@ -307,6 +333,9 @@ docker compose up --build
    with minimal permissions (View Channel, Send Messages, Embed Links,
    Manage Events if Scheduled Events sync is needed). The resulting link is
    what you share to install the bot on other servers.
+7. Note your own Discord user ID (enable Developer Mode in Discord, then
+   right-click your name → **Copy User ID**) to fill in `OWNER_DISCORD_ID`
+   in `.env` -- this account becomes the dashboard's owner/super admin.
 
 #### 2. Fill in `.env`
 
@@ -380,12 +409,26 @@ are applied automatically when `bot`/`web` start.
 
 #### Web dashboard
 
-Open your `WEB_BASE_URL` → **Sign in with Discord**. The servers shown are
-the ones where you have Manage Server/Administrator permission **and** the
-bot is already installed. From there you can change server settings and
-create/cancel events without typing slash commands. The interface language
-can be switched EN/ID via the flag icons in the top-right corner, stored in
-a preference cookie (not the login session cookie).
+Open your `WEB_BASE_URL`. The login page leads with **passkey** (WebAuthn)
+sign-in -- the "Request access with Discord" button only appears after a
+passkey sign-in fails or is cancelled (e.g. no passkey registered on that
+device yet). Signing in with Discord is only the access-request path: the
+account whose Discord user ID matches `OWNER_DISCORD_ID` in `.env` becomes
+the owner/super admin automatically and is auto-approved; every other
+account lands in a "pending approval" state until the owner approves it at
+`/admin/approvals` (the owner gets a DM from the bot on each new request,
+and the requester gets a DM once approved -- approvals and revocations take
+effect immediately, no re-login needed). Once approved, an admin can
+register their own passkey at `/passkey/setup` so future sign-ins skip
+Discord entirely (a passkey can't be granted remotely -- it's a credential
+tied to that person's own device).
+
+The servers shown on the dashboard are the ones where you have Manage
+Server/Administrator permission **and** the bot is already installed. From
+there you can change server settings and create/cancel events without
+typing slash commands. The interface language can be switched EN/ID via the
+flag icons in the top-right corner, stored in a preference cookie (not the
+login session cookie).
 
 #### Translator feature
 
@@ -410,6 +453,14 @@ cached in the database to avoid re-translating.
   Server/Administrator permission directly against Discord, rather than
   relying on a cache from login time — revoking an admin role takes effect
   immediately.
+- **Admin approval gate**: no dashboard account can view or manage anything
+  until the owner (`OWNER_DISCORD_ID`) explicitly approves it at
+  `/admin/approvals`; approval status is re-checked on every request (not
+  cached in the session), so a revocation ends access immediately and also
+  force-logs-out any of that admin's active sessions.
+- **Passkeys are device-bound credentials**: a passkey can only be
+  registered by an already-approved admin for their own account, never
+  granted remotely by anyone else.
 - **Secure session cookies**: `HttpOnly`, `SameSite=Lax` (basic CSRF
   mitigation), and `Secure` in production (`COOKIE_SECURE=true`, default).
 - **Least privilege**: the bot only requests the `GUILDS` Gateway Intent,

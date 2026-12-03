@@ -71,6 +71,52 @@ satu database yang sama.
 6. `GET /logout` menghapus sesi dari `AppState.sessions` dan
    `AppState.guild_cache`, lalu menghapus cookie.
 
+## Alur persetujuan admin & passkey (`crates/web/src/passkey.rs`)
+
+Login Discord di atas hanyalah jalur **permintaan akses**, bukan jalur
+login utama:
+
+1. Saat `/callback` sukses, baris `dashboard_admins` dibuat/diupdate
+   (`upsert_dashboard_admin_login`). Akun dengan `discord_user_id` yang
+   cocok dengan `OWNER_DISCORD_ID` otomatis `is_owner = true` dan
+   `approved = true`. Akun lain mulai dengan `approved = false`.
+2. Sesi tetap dibuat meskipun belum disetujui (reaktif): `GET /` selalu
+   mengecek ulang `dashboard_admins.approved` ke database di setiap
+   request (tidak di-cache di sesi) — begitu pemilik menyetujui, reload
+   halaman langsung menampilkan dashboard, tanpa perlu login ulang. Rute
+   tulis/kelola server (`guild_dashboard`, `post_config`, `post_event`,
+   `post_delete_event`, `/passkey/setup`, `/webauthn/register/*`) memanggil
+   `require_approved` dengan pengecekan yang sama sebagai pintu masuk.
+3. Pada permintaan baru (bukan login ulang oleh akun yang sudah pending),
+   pemilik mendapat DM dari bot (`discord_api::send_dm`) berisi link ke
+   `/admin/approvals`. Pemilik menyetujui/mencabut lewat form POST di
+   halaman itu (`approve_dashboard_admin`/`revoke_dashboard_admin`, owner
+   tidak bisa mencabut dirinya sendiri karena query dibatasi
+   `is_owner = false`).
+4. Saat disetujui, pemohon menerima DM dari bot. Saat dicabut, selain
+   `approved` di-set `false`, semua token sesi aktif milik akun itu di
+   `AppState.sessions`/`guild_cache` langsung dihapus — akses berakhir
+   seketika, bukan menunggu sesi kedaluwarsa (24 jam).
+5. Admin yang sudah disetujui bisa mendaftarkan passkey sendiri di
+   `/passkey/setup` (`webauthn-rs`, ceremony registrasi disimpan sementara
+   di `AppState.webauthn_reg_state`, keyed per token sesi). Login
+   berikutnya bisa lewat passkey usernameless (`/webauthn/login/start`
+   `+finish`, discoverable authentication, ceremony disimpan di
+   `AppState.webauthn_auth_state` keyed per ceremony id acak) — halaman
+   login mengutamakan ini, tombol "Request access with Discord" baru
+   muncul setelah upaya passkey gagal/dibatalkan.
+6. Login lewat passkey tidak memiliki access token OAuth2 baru (tidak lewat
+   `/callback`), jadi `refresh_token` Discord yang disimpan di
+   `dashboard_admins.discord_refresh_token` (ditangkap sejak login Discord
+   pertama) dipakai untuk menukar access token baru
+   (`discord_api::refresh_access_token`) setiap kali login passkey berhasil
+   — Discord me-rotasi refresh token di setiap pemakaian, jadi nilai barunya
+   selalu disimpan ulang ke database.
+7. Pemetaan `discord_user_id` (u64) ↔ user handle `Uuid` yang diminta
+   `webauthn-rs` bersifat deterministik (`auth::uuid_from_discord_id`/
+   `discord_id_from_uuid`): 8 byte id Discord ditaruh di separuh awal UUID,
+   sisanya nol — jadi tidak perlu tabel lookup tambahan.
+
 Dashboard dirender dengan string HTML polos
 (`crates/web/src/templates.rs`), bukan engine template seperti Askama,
 untuk menjaga jumlah dependency tetap kecil. Teks antarmuka melalui
