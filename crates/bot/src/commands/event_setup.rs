@@ -2,6 +2,49 @@ use poise::serenity_prelude as serenity;
 
 use crate::{Context, Error};
 
+/// Common IANA timezone names suggested by the `timezone` parameter's autocomplete, so most
+/// users can pick one instead of typing the exact IANA name by hand (any other valid IANA
+/// name can still be typed manually, since the parameter stays a plain string).
+const COMMON_TIMEZONES: &[&str] = &[
+    "Asia/Jakarta",
+    "Asia/Makassar",
+    "Asia/Jayapura",
+    "Asia/Singapore",
+    "Asia/Kuala_Lumpur",
+    "Asia/Bangkok",
+    "Asia/Manila",
+    "Asia/Tokyo",
+    "Asia/Seoul",
+    "Asia/Shanghai",
+    "Asia/Hong_Kong",
+    "Asia/Kolkata",
+    "Asia/Dubai",
+    "Europe/London",
+    "Europe/Paris",
+    "Europe/Berlin",
+    "Europe/Moscow",
+    "America/New_York",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "America/Sao_Paulo",
+    "Australia/Sydney",
+    "Pacific/Auckland",
+    "UTC",
+];
+
+async fn autocomplete_timezone(
+    _ctx: Context<'_>,
+    partial: &str,
+) -> impl Iterator<Item = serenity::AutocompleteChoice> {
+    let partial_lower = partial.to_lowercase();
+    COMMON_TIMEZONES
+        .iter()
+        .filter(move |tz| tz.to_lowercase().contains(&partial_lower))
+        .take(25)
+        .map(|tz| serenity::AutocompleteChoice::new(*tz, *tz))
+}
+
 // Sets the announcement channel, the role to mention, the timezone, and the default
 // reminder tiers for this server. Only admins (Manage Server) can run this.
 //
@@ -21,7 +64,9 @@ pub async fn event_setup(
     #[description = "Role yang di-mention saat ada event baru (opsional)"] mention_role: Option<
         serenity::Role,
     >,
-    #[description = "Timezone, contoh: Asia/Jakarta"] timezone: Option<String>,
+    #[description = "Timezone, contoh: Asia/Jakarta"]
+    #[autocomplete = "autocomplete_timezone"]
+    timezone: Option<String>,
     #[description = "Reminder default dalam menit, pisah koma. Contoh: 1440,60,10,0"]
     reminders: Option<String>,
 ) -> Result<(), Error> {
