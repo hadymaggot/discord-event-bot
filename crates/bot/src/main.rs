@@ -2,6 +2,7 @@ mod commands;
 mod embeds;
 mod rsvp;
 mod scheduler;
+mod translate_ui;
 
 use std::sync::Arc;
 
@@ -63,9 +64,14 @@ async fn main() -> anyhow::Result<()> {
                 commands::event_add(),
                 commands::event_list(),
                 commands::event_delete(),
+                commands::translate(),
             ],
             event_handler: |ctx, event, framework, data| {
-                Box::pin(rsvp::handle_event(ctx, event, framework, data))
+                Box::pin(async move {
+                    rsvp::handle_event(ctx, event, framework, data).await?;
+                    translate_ui::handle_event(ctx, event, framework, data).await?;
+                    Ok(())
+                })
             },
             ..Default::default()
         })

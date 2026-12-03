@@ -1,0 +1,131 @@
+use poise::serenity_prelude as serenity;
+use serenity::{
+    ComponentInteractionDataKind, CreateActionRow, CreateInteractionResponse,
+    CreateInteractionResponseMessage, CreateSelectMenu, CreateSelectMenuKind,
+    CreateSelectMenuOption, Interaction,
+};
+
+use crate::{Data, Error};
+
+/// Target languages offered by the "Translate" message command -- a subset of LibreTranslate's
+/// supported languages, kept at or under Discord's 25-option select menu limit.
+const LANGUAGE_CHOICES: &[(&str, &str)] = &[
+    ("id", "Indonesian"),
+    ("en", "English"),
+    ("zh", "Chinese"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("es", "Spanish"),
+    ("pt", "Portuguese"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("ru", "Russian"),
+    ("ar", "Arabic"),
+    ("hi", "Hindi"),
+    ("vi", "Vietnamese"),
+    ("it", "Italian"),
+    ("nl", "Dutch"),
+    ("pl", "Polish"),
+    ("tr", "Turkish"),
+    ("uk", "Ukrainian"),
+    ("sv", "Swedish"),
+    ("fi", "Finnish"),
+];
+
+fn language_name(code: &str) -> &str {
+    LANGUAGE_CHOICES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, name)| *name)
+        .unwrap_or(code)
+}
+
+/// Builds the "pick a target language" select menu, keyed to one specific message so the
+/// follow-up selection (handled in `handle_event` below) knows which message to re-fetch and
+/// translate. Fetching by ID via the REST API (rather than reading it off the Gateway) works
+/// regardless of the bot's lack of the privileged `MESSAGE_CONTENT` intent.
+pub fn build_language_select(
+    channel_id: serenity::ChannelId,
+    message_id: serenity::MessageId,
+) -> CreateActionRow {
+    let custom_id = format!("translate_select:{channel_id}:{message_id}");
+    let options = LANGUAGE_CHOICES
+        .iter()
+        .map(|(code, name)| CreateSelectMenuOption::new(*name, *code))
+        .collect();
+    CreateActionRow::SelectMenu(
+        CreateSelectMenu::new(custom_id, CreateSelectMenuKind::String { options })
+            .placeholder("Pilih bahasa tujuan..."),
+    )
+}
+
+fn parse_custom_id(custom_id: &str) -> Option<(serenity::ChannelId, serenity::MessageId)> {
+    let mut parts = custom_id.split(':');
+    if parts.next()? != "translate_select" {
+        return None;
+    }
+    let channel_id: u64 = parts.next()?.parse().ok()?;
+    let message_id: u64 = parts.next()?.parse().ok()?;
+    Some((
+        serenity::ChannelId::new(channel_id),
+        serenity::MessageId::new(message_id),
+    ))
+}
+
+/// Handles a language pick from the select menu built above. Open to whoever clicks it --
+/// translating a message any member can already see in this channel has no permission
+/// implications, and the result is ephemeral (visible only to that member) either way.
+pub async fn handle_event(
+    ctx: &serenity::Context,
+    event: &serenity::FullEvent,
+    _framework: poise::FrameworkContext<'_, Data, Error>,
+    data: &Data,
+) -> Result<(), Error> {
+    let serenity::FullEvent::InteractionCreate { interaction } = event else {
+        return Ok(());
+    };
+    let Interaction::Component(component) = interaction else {
+        return Ok(());
+    };
+    let Some((channel_id, message_id)) = parse_custom_id(&component.data.custom_id) else {
+        return Ok(());
+    };
+    let ComponentInteractionDataKind::StringSelect { values } = &component.data.kind else {
+        return Ok(());
+    };
+    let Some(lang_code) = values.first().cloned() else {
+        return Ok(());
+    };
+
+    let content = match channel_id.message(&ctx.http, message_id).await {
+        Ok(message) if !message.content.trim().is_empty() => {
+            match data.translator.translate(&message.content, &lang_code).await {
+                Ok(translated) => format!(
+                    "**Terjemahan ({}):**\n{translated}",
+                    language_name(&lang_code)
+                ),
+                Err(err) => {
+                    tracing::warn!("failed to translate message {message_id}: {err:?}");
+                    "Gagal menerjemahkan pesan ini, coba lagi.".to_string()
+                }
+            }
+        }
+        Ok(_) => "Pesan ini tidak punya teks untuk diterjemahkan.".to_string(),
+        Err(err) => {
+            tracing::warn!("failed to fetch message {message_id} for translation: {err:?}");
+            "Pesan aslinya tidak ditemukan (mungkin sudah dihapus).".to_string()
+        }
+    };
+
+    component
+        .create_response(
+            ctx,
+            CreateInteractionResponse::UpdateMessage(
+                CreateInteractionResponseMessage::new()
+                    .content(content)
+                    .components(vec![build_language_select(channel_id, message_id)]),
+            ),
+        )
+        .await?;
+    Ok(())
+}
