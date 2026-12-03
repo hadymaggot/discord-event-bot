@@ -13,11 +13,43 @@ pub fn esc(input: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+fn guild_icon_html(guild_id: u64, name: &str, icon: Option<&str>, size: u32) -> String {
+    match icon {
+        Some(hash) => format!(
+            r#"<img src="https://cdn.discordapp.com/icons/{guild_id}/{hash}.webp?size=128" width="{size}" height="{size}" alt="" style="border-radius:50%;display:block;flex-shrink:0">"#,
+        ),
+        None => {
+            let initial = name
+                .chars()
+                .next()
+                .unwrap_or('#')
+                .to_uppercase()
+                .to_string();
+            let font_size = (size as f32 * 0.42) as u32;
+            format!(
+                r#"<span class="guild-icon-fallback" style="width:{size}px;height:{size}px;font-size:{font_size}px;flex-shrink:0">{}</span>"#,
+                esc(&initial)
+            )
+        }
+    }
+}
+
 fn layout(lang: Lang, title: &str, body: &str, show_logout: bool, show_back: bool) -> String {
-    let en_current = if lang == Lang::En { r#" aria-current="page""# } else { "" };
-    let id_current = if lang == Lang::Id { r#" aria-current="page""# } else { "" };
+    let en_current = if lang == Lang::En {
+        r#" aria-current="page""#
+    } else {
+        ""
+    };
+    let id_current = if lang == Lang::Id {
+        r#" aria-current="page""#
+    } else {
+        ""
+    };
     let back_link = if show_back {
-        format!(r#"<a href="/">&larr; {}</a>"#, t(lang, "Server List", "Daftar Server"))
+        format!(
+            r#"<a href="/">&larr; {}</a>"#,
+            t(lang, "Server List", "Daftar Server")
+        )
     } else {
         String::new()
     };
@@ -57,14 +89,14 @@ a:hover{{text-decoration:underline}}
 .topbar{{display:flex;align-items:center;min-height:2.3rem;gap:1rem;padding:1rem 1.4rem;font-family:var(--mono);font-size:.82rem}}
 .topbar a{{color:var(--muted);display:inline-flex;align-items:center}}
 .topbar a:hover{{color:var(--primary)}}
-.tb-right{{margin-left:auto;display:flex;align-items:center;gap:1rem}}
-.tb-lang{{display:flex;align-items:center;gap:.5rem}}
-.tb-lang a{{display:flex;align-items:center}}
+.tb-right{{margin-left:auto;display:flex;align-items:center;gap:1rem;height:1.75rem}}
+.tb-lang{{display:flex;align-items:center;gap:.5rem;height:100%}}
+.tb-lang a{{display:flex;align-items:center;justify-content:center;height:100%}}
 .tb-lang img{{display:block;border-radius:2px}}
 .tb-lang a[aria-current]{{opacity:1}}
 .tb-lang a:not([aria-current]){{opacity:.55}}
 .tb-lang a:hover{{opacity:1}}
-.btn-sm{{margin-top:0;padding:.35rem .85rem;font-size:.75rem;line-height:1}}
+.btn-sm{{margin-top:0;height:100%;padding:0 .75rem;font-size:.72rem;line-height:1}}
 .wrap{{max-width:880px;margin:0 auto;padding:0 1.2rem}}
 .card{{
   background:linear-gradient(180deg,rgba(24,28,24,.84),rgba(16,16,16,.86));
@@ -72,6 +104,10 @@ a:hover{{text-decoration:underline}}
   box-shadow:0 20px 60px rgba(0,0,0,.4);
 }}
 h1{{font-size:1.7rem;font-weight:700;margin:0 0 .5rem;letter-spacing:-.01em;color:var(--text)}}
+.guild-header{{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem}}
+.guild-identity{{display:flex;align-items:center;gap:.8rem;min-width:0}}
+.guild-identity h1{{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.guild-actions{{display:flex;gap:.6rem;flex-wrap:wrap}}
 h2{{font-family:var(--mono);font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--secondary);margin:0 0 1.1rem;font-weight:600}}
 label{{display:block;margin-top:1rem;font-weight:600;font-size:.85rem;color:#d4ddd4}}
 input, select, textarea{{
@@ -93,10 +129,8 @@ button.danger:hover{{background:rgba(255,138,61,.12);border-color:#ff8a3d}}
 table{{width:100%;border-collapse:collapse;margin-top:.6rem;font-size:.88rem}}
 th, td{{text-align:left;padding:.6rem .4rem;border-bottom:1px solid var(--line);vertical-align:middle}}
 th{{font-family:var(--mono);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}}
-.guild-table{{table-layout:fixed}}
-.guild-table th, .guild-table td{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
-.guild-table th:first-child, .guild-table td:first-child{{width:2.6rem;white-space:normal}}
-.guild-table th:last-child, .guild-table td:last-child{{width:1%;text-align:right}}
+.guild-table th:first-child, .guild-table td:first-child{{width:2.6rem}}
+.guild-table th:last-child, .guild-table td:last-child{{width:1%;white-space:nowrap;text-align:right}}
 .muted{{color:var(--muted);font-size:.85rem}}
 .mono{{font-family:var(--mono)}}
 .guild-icon-fallback{{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(122,197,90,.15);color:var(--primary);font-family:var(--mono);font-size:.75rem;font-weight:700}}
@@ -134,7 +168,7 @@ function toggleFit(id, btn) {{
 </main>
 <footer class="cyberpunk-footer">
 <div class="footer-content">
-<p><span class="glow-text">discord-event-bot</span> &#9760;&#65039; {year}</p>
+<p><span class="glow-text">anak8awan9hs</span> &#9760;&#65039; {year}</p>
 </div>
 </footer>
 </body>
@@ -145,7 +179,11 @@ function toggleFit(id, btn) {{
 }
 
 pub fn page_login(lang: Lang) -> String {
-    let heading = t(lang, "Discord Event Bot — Dashboard", "Bot Event Discord — Dashboard");
+    let heading = t(
+        lang,
+        "Discord Event Bot — Dashboard",
+        "Bot Event Discord — Dashboard",
+    );
     let desc = t(
         lang,
         "Sign in with your Discord account to manage events on the servers you administer.",
@@ -187,17 +225,11 @@ pub fn page_home(lang: Lang, username: &str, guilds: &[ManagedGuild]) -> String 
         let body_rows = guilds
             .iter()
             .map(|g| {
-                let icon_html = match &g.icon {
-                    Some(hash) => format!(
-                        r#"<img src="https://cdn.discordapp.com/icons/{}/{}.webp?size=64" width="28" height="28" alt="" style="border-radius:50%;display:block">"#,
-                        g.id, hash
-                    ),
-                    None => {
-                        let initial = g.name.chars().next().unwrap_or('#').to_uppercase().to_string();
-                        format!(r#"<span class="guild-icon-fallback">{}</span>"#, esc(&initial))
-                    }
-                };
-                let member_count = g.member_count.map(|n| n.to_string()).unwrap_or_else(|| "—".to_string());
+                let icon_html = guild_icon_html(g.id, &g.name, g.icon.as_deref(), 28);
+                let member_count = g
+                    .member_count
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "—".to_string());
                 let role_label = if g.owner { owner_label } else { admin_label };
 
                 format!(
@@ -273,11 +305,13 @@ pub fn page_guild(
     lang: Lang,
     guild_id: u64,
     guild_name: &str,
+    guild_icon: Option<&str>,
     config: Option<&GuildConfig>,
     channels: &[(u64, String)],
     roles: &[(u64, String)],
     events: &[(Event, RsvpCounts)],
 ) -> String {
+    let icon_html = guild_icon_html(guild_id, guild_name, guild_icon, 40);
     let announce_selected = config.and_then(|c| c.announce_channel_id);
     let role_selected = config.and_then(|c| c.mention_role_id);
     let timezone = config
@@ -305,7 +339,11 @@ pub fn page_guild(
     let event_rows = if events.is_empty() {
         format!(
             r#"<tr><td colspan="4" class="muted">{}</td></tr>"#,
-            t(lang, "No events scheduled yet.", "Belum ada event terjadwal.")
+            t(
+                lang,
+                "No events scheduled yet.",
+                "Belum ada event terjadwal."
+            )
         )
     } else {
         let yes_label = t(lang, "Yes", "Hadir");
@@ -344,11 +382,16 @@ pub fn page_guild(
         guild_name,
         &format!(
             r#"<div class="card">
+<div class="guild-header">
+<div class="guild-identity">
+{icon_html}
 <h1>{guild_name_esc}</h1>
 </div>
-
-<div class="card">
+<div class="guild-actions">
 <button type="button" class="btn toggle-btn" aria-expanded="false" onclick="toggleFit('settings-panel', this)">&gt;_ {settings_heading}</button>
+<button type="button" class="btn toggle-btn" aria-expanded="false" onclick="toggleFit('event-panel', this)">&gt;_ {new_event_heading}</button>
+</div>
+</div>
 <div id="settings-panel" class="collapsible">
 <form method="post" action="/guild/{guild_id}/config">
 <label>{announce_label}</label>
@@ -374,10 +417,7 @@ pub fn page_guild(
 <button type="submit">{save_settings}</button>
 </form>
 </div>
-</div>
 
-<div class="card">
-<button type="button" class="btn toggle-btn" aria-expanded="false" onclick="toggleFit('event-panel', this)">&gt;_ {new_event_heading}</button>
 <div id="event-panel" class="collapsible">
 <form method="post" action="/guild/{guild_id}/events">
 <label>{title_label}</label>

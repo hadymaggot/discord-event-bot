@@ -19,7 +19,10 @@ pub fn router(state: AppState) -> Router {
         .route("/guild/:id", get(guild_dashboard))
         .route("/guild/:id/config", post(post_config))
         .route("/guild/:id/events", post(post_event))
-        .route("/guild/:id/events/:event_id/delete", post(post_delete_event))
+        .route(
+            "/guild/:id/events/:event_id/delete",
+            post(post_delete_event),
+        )
         .with_state(state)
 }
 
@@ -43,14 +46,24 @@ const GUILD_CACHE_TTL_SECONDS: i64 = 20;
 /// repeated calls to Discord's /users/@me/guilds endpoint (it returns HTTP 429 quickly under
 /// normal dashboard navigation). If Discord errors (most commonly 429), falls back to the
 /// last known-good result for this session rather than failing the request outright.
-async fn verified_guilds(state: &AppState, session_token: &str, access_token: &str) -> Vec<auth::ManagedGuild> {
+async fn verified_guilds(
+    state: &AppState,
+    session_token: &str,
+    access_token: &str,
+) -> Vec<auth::ManagedGuild> {
     if let Some((guilds, fetched_at)) = state.guild_cache.read().await.get(session_token) {
         if (Utc::now() - *fetched_at).num_seconds() < GUILD_CACHE_TTL_SECONDS {
             return guilds.clone();
         }
     }
 
-    match discord_api::fetch_manageable_guilds(&state.http, access_token, &state.config.discord_bot_token).await {
+    match discord_api::fetch_manageable_guilds(
+        &state.http,
+        access_token,
+        &state.config.discord_bot_token,
+    )
+    .await
+    {
         Ok(guilds) => {
             state
                 .guild_cache
@@ -76,7 +89,12 @@ async fn verified_guilds(state: &AppState, session_token: &str, access_token: &s
 /// list captured at login) -- so a revoked admin role/permission on Discord takes effect for
 /// every write action (create/delete event, change settings) within `GUILD_CACHE_TTL_SECONDS`,
 /// instead of waiting for the session to end.
-async fn verify_guild_access(state: &AppState, session_token: &str, session: &Session, guild_id: u64) -> bool {
+async fn verify_guild_access(
+    state: &AppState,
+    session_token: &str,
+    session: &Session,
+    guild_id: u64,
+) -> bool {
     verified_guilds(state, session_token, &session.access_token)
         .await
         .iter()
@@ -99,9 +117,12 @@ async fn set_lang(Path(code): Path<String>, headers: HeaderMap) -> Response {
 async fn home(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let lang = i18n::resolve_lang(&headers);
     match get_session(&state, &headers).await {
-        Some((_, session)) => {
-            Html(templates::page_home(lang, &session.username, &session.managed_guilds)).into_response()
-        }
+        Some((_, session)) => Html(templates::page_home(
+            lang,
+            &session.username,
+            &session.managed_guilds,
+        ))
+        .into_response(),
         None => Html(templates::page_login(lang)).into_response(),
     }
 }
@@ -130,7 +151,11 @@ async fn callback(
     let Some(code) = q.code else {
         return (
             StatusCode::BAD_REQUEST,
-            t(lang, "Login was cancelled or failed.", "Login dibatalkan atau gagal."),
+            t(
+                lang,
+                "Login was cancelled or failed.",
+                "Login dibatalkan atau gagal.",
+            ),
         )
             .into_response();
     };
@@ -145,7 +170,8 @@ async fn callback(
             &code,
         )
         .await?;
-        let (user_id, username) = discord_api::fetch_current_user(&state.http, &access_token).await?;
+        let (user_id, username) =
+            discord_api::fetch_current_user(&state.http, &access_token).await?;
         let managed_guilds = discord_api::fetch_manageable_guilds(
             &state.http,
             &access_token,
@@ -184,7 +210,11 @@ async fn callback(
             tracing::error!("OAuth callback failed: {err:?}");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                t(lang, "Failed to sign in with Discord.", "Gagal login lewat Discord."),
+                t(
+                    lang,
+                    "Failed to sign in with Discord.",
+                    "Gagal login lewat Discord.",
+                ),
             )
                 .into_response()
         }
@@ -216,16 +246,19 @@ async fn guild_dashboard(
     if !verify_guild_access(&state, &session_token, &session, guild_id).await {
         return (
             StatusCode::FORBIDDEN,
-            t(lang, "You don't have access to this server.", "Kamu tidak punya akses ke server ini."),
+            t(
+                lang,
+                "You don't have access to this server.",
+                "Kamu tidak punya akses ke server ini.",
+            ),
         )
             .into_response();
     }
-    let guild_name = session
-        .managed_guilds
-        .iter()
-        .find(|g| g.id == guild_id)
+    let managed_guild = session.managed_guilds.iter().find(|g| g.id == guild_id);
+    let guild_name = managed_guild
         .map(|g| g.name.clone())
         .unwrap_or_else(|| guild_id.to_string());
+    let guild_icon = managed_guild.and_then(|g| g.icon.clone());
 
     let config = match db::queries::get_guild_config(&state.pool, guild_id as i64).await {
         Ok(c) => c,
@@ -233,15 +266,20 @@ async fn guild_dashboard(
             tracing::error!("{err:?}");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                t(lang, "Failed to load configuration.", "Gagal memuat konfigurasi."),
+                t(
+                    lang,
+                    "Failed to load configuration.",
+                    "Gagal memuat konfigurasi.",
+                ),
             )
                 .into_response();
         }
     };
 
-    let channels = discord_api::fetch_text_channels(&state.http, &state.config.discord_bot_token, guild_id)
-        .await
-        .unwrap_or_default();
+    let channels =
+        discord_api::fetch_text_channels(&state.http, &state.config.discord_bot_token, guild_id)
+            .await
+            .unwrap_or_default();
     let roles = discord_api::fetch_roles(&state.http, &state.config.discord_bot_token, guild_id)
         .await
         .unwrap_or_default();
@@ -270,6 +308,7 @@ async fn guild_dashboard(
         lang,
         guild_id,
         &guild_name,
+        guild_icon.as_deref(),
         config.as_ref(),
         &channels,
         &roles,
@@ -300,7 +339,11 @@ async fn post_config(
     if !verify_guild_access(&state, &session_token, &session, guild_id).await {
         return (
             StatusCode::FORBIDDEN,
-            t(lang, "You don't have access to this server.", "Kamu tidak punya akses ke server ini."),
+            t(
+                lang,
+                "You don't have access to this server.",
+                "Kamu tidak punya akses ke server ini.",
+            ),
         )
             .into_response();
     }
@@ -308,7 +351,11 @@ async fn post_config(
     let Ok(announce_channel_id) = form.announce_channel_id.parse::<i64>() else {
         return (
             StatusCode::BAD_REQUEST,
-            t(lang, "You must choose an announcement channel.", "Channel pengumuman wajib dipilih."),
+            t(
+                lang,
+                "You must choose an announcement channel.",
+                "Channel pengumuman wajib dipilih.",
+            ),
         )
             .into_response();
     };
@@ -327,7 +374,11 @@ async fn post_config(
     let Some(reminders) = db::time::parse_reminder_minutes(&form.default_reminder_minutes) else {
         return (
             StatusCode::BAD_REQUEST,
-            t(lang, "Invalid reminder format.", "Format reminder tidak valid."),
+            t(
+                lang,
+                "Invalid reminder format.",
+                "Format reminder tidak valid.",
+            ),
         )
             .into_response();
     };
@@ -352,7 +403,11 @@ async fn post_config(
         tracing::error!("{err:?}");
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            t(lang, "Failed to save settings.", "Gagal menyimpan pengaturan."),
+            t(
+                lang,
+                "Failed to save settings.",
+                "Gagal menyimpan pengaturan.",
+            ),
         )
             .into_response();
     }
@@ -382,7 +437,11 @@ async fn post_event(
     if !verify_guild_access(&state, &session_token, &session, guild_id).await {
         return (
             StatusCode::FORBIDDEN,
-            t(lang, "You don't have access to this server.", "Kamu tidak punya akses ke server ini."),
+            t(
+                lang,
+                "You don't have access to this server.",
+                "Kamu tidak punya akses ke server ini.",
+            ),
         )
             .into_response();
     }
@@ -390,14 +449,22 @@ async fn post_event(
     if form.title.trim().is_empty() || form.title.len() > 256 {
         return (
             StatusCode::BAD_REQUEST,
-            t(lang, "Title must be 1-256 characters.", "Judul wajib 1-256 karakter."),
+            t(
+                lang,
+                "Title must be 1-256 characters.",
+                "Judul wajib 1-256 karakter.",
+            ),
         )
             .into_response();
     }
     if form.description.len() > 2000 {
         return (
             StatusCode::BAD_REQUEST,
-            t(lang, "Description is too long (max 2000 characters).", "Deskripsi terlalu panjang (maks 2000 karakter)."),
+            t(
+                lang,
+                "Description is too long (max 2000 characters).",
+                "Deskripsi terlalu panjang (maks 2000 karakter).",
+            ),
         )
             .into_response();
     }
@@ -420,7 +487,11 @@ async fn post_event(
     let Some(announce_channel_id) = config.announce_channel_id else {
         return (
             StatusCode::BAD_REQUEST,
-            t(lang, "Announcement channel is not set yet.", "Channel pengumuman belum diatur."),
+            t(
+                lang,
+                "Announcement channel is not set yet.",
+                "Channel pengumuman belum diatur.",
+            ),
         )
             .into_response();
     };
@@ -439,7 +510,11 @@ async fn post_event(
     if db::models::Recurrence::parse(&form.recurrence).is_none() {
         return (
             StatusCode::BAD_REQUEST,
-            t(lang, "Invalid recurrence value.", "Nilai recurrence tidak valid."),
+            t(
+                lang,
+                "Invalid recurrence value.",
+                "Nilai recurrence tidak valid.",
+            ),
         )
             .into_response();
     }
@@ -503,7 +578,11 @@ async fn post_delete_event(
     if !verify_guild_access(&state, &session_token, &session, guild_id).await {
         return (
             StatusCode::FORBIDDEN,
-            t(lang, "You don't have access to this server.", "Kamu tidak punya akses ke server ini."),
+            t(
+                lang,
+                "You don't have access to this server.",
+                "Kamu tidak punya akses ke server ini.",
+            ),
         )
             .into_response();
     }
